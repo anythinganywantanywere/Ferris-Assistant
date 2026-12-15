@@ -1,0 +1,11 @@
+.env
+*.env
+/target
+**/target/
+*.log
+analysis/*.log
+analysis/*.log
+analysis/mock_all_sent.log
+analysis/mock_ferris_sent.log
+analysis/mock_more_sent.log
+analysis/webhook_secret.txt

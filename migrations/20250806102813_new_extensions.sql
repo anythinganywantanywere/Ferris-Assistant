@@ -1,0 +1,3 @@
+-- ferris-rs: Supabase-only optional extensions (hypopg, index_advisor) are not
+-- installed on self-hosted PostgreSQL; skipped instead of failing the chain.
+-- See docs/QUESTIONS.md (Q10).

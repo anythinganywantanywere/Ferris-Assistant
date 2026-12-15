@@ -1,0 +1,23 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ferris
+      POSTGRES_PASSWORD: ferris
+      POSTGRES_DB: ferris_rs
+    ports: ["55432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+  redis:
+    image: redis:7-alpine
+    ports: ["56379:6379"]
+  bot:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://ferris:ferris@postgres:5432/ferris_rs?sslmode=disable
+      REDIS_ADDRESS: redis:6379
+      AUTO_MIGRATE: "true"
+    depends_on: [postgres, redis]
+    ports: ["8080:8080"]
+volumes:
+  pgdata:
