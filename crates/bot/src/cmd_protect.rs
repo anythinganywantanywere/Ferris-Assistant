@@ -1003,6 +1003,26 @@ pub async fn on_join_request(
     Ok(())
 }
 
+/// Periodic cleanup for watcher in-memory maps.
+pub fn cleanup_maps() {
+    let now = Instant::now();
+    if let Ok(mut m) = PENDING_ANSWER.lock() {
+        m.retain(|_, (_, deadline)| *deadline > now);
+    }
+    let mut tries_map = CAPTCHA_TRIES.lock().unwrap_or_else(|e| e.into_inner());
+    if tries_map.len() > 5000 {
+        tries_map.clear();
+    }
+    drop(tries_map);
+    if let Ok(mut m) = RAID.lock() {
+        m.retain(|_, (q, until)| {
+            until.is_some_and(|u| u > now)
+                || q.back()
+                    .is_some_and(|t| now.duration_since(*t) < Duration::from_secs(3600))
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1018,25 +1038,5 @@ mod tests {
         assert!(!k2 && !t2);
         assert!(k3 && t3);
         assert!(k4);
-    }
-}
-
-/// Periodic cleanup for watcher in-memory maps.
-pub fn cleanup_maps() {
-    let now = Instant::now();
-    if let Ok(mut m) = PENDING_ANSWER.lock() {
-        m.retain(|_, (_, deadline)| *deadline > now);
-    }
-    if let Ok(mut m) = CAPTCHA_TRIES.lock() {
-        if m.len() > 5000 {
-            m.clear();
-        }
-    }
-    if let Ok(mut m) = RAID.lock() {
-        m.retain(|_, (q, until)| {
-            until.is_some_and(|u| u > now)
-                || q.back()
-                    .is_some_and(|t| now.duration_since(*t) < Duration::from_secs(3600))
-        });
     }
 }
