@@ -230,6 +230,8 @@ pub enum Command {
     Reconnect,
     Stat,
     Tell,
+    Recurring,
+    Reset,
     PrivateRules,
     RulesBtn,
     ResetRulesButton,
@@ -469,6 +471,8 @@ pub fn schema() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>> {
         .branch(dptree::case![Command::Reconnect].endpoint(cmd_extra::reconnect))
         .branch(dptree::case![Command::Stat].endpoint(cmd_extra::stat))
         .branch(dptree::case![Command::Tell].endpoint(cmd_extra::tell))
+        .branch(dptree::case![Command::Recurring].endpoint(cmd_extra2::recurring))
+        .branch(dptree::case![Command::Reset].endpoint(cmd_extra2::reset))
         .branch(dptree::case![Command::PrivateRules].endpoint(cmd_extra2::privaterules))
         .branch(dptree::case![Command::RulesBtn].endpoint(cmd_extra2::rulesbtn))
         .branch(dptree::case![Command::ResetRulesButton].endpoint(cmd_extra2::resetrulesbutton))
@@ -625,7 +629,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(total, names.len());
-        assert_eq!(total, 211);
+        assert_eq!(total, 213);
         for c in help_catalog::CATALOG {
             assert!(!c.desc.is_empty(), "{} needs a description", c.name);
             assert!(!c.usage.is_empty(), "{} needs a usage", c.name);

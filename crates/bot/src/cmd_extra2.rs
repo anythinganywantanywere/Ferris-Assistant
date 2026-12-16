@@ -625,3 +625,39 @@ pub async fn forgetspam(bot: Bot, msg: Message, state: BotState, me: Me) -> Hand
     util::send_t(&bot, &state, &msg, "forgetspam_ok", &[&n.to_string()]).await?;
     Ok(())
 }
+
+/// /recurring <seconds> <text> (or reply) — repeat a message on a schedule.
+pub async fn recurring(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerResult {
+    if !util::admin_guard(&bot, &state, &msg, &me, false).await {
+        return Ok(());
+    }
+    let args = util::args_of(&msg);
+    let mut parts = args.splitn(2, char::is_whitespace);
+    let secs: i64 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+    let rest = parts.next().unwrap_or("").trim().to_string();
+    let text = if rest.is_empty() {
+        msg.reply_to_message()
+            .and_then(|r| r.text().map(str::to_string))
+            .unwrap_or_default()
+    } else {
+        rest
+    };
+    if secs < 60 || text.is_empty() {
+        util::send_t(&bot, &state, &msg, "recurring_usage", &[]).await?;
+        return Ok(());
+    }
+    let by = msg.from.as_ref().map(|u| u.id.0 as i64).unwrap_or(0);
+    repo::tasks_cfg::recurring_add(&state.pool, msg.chat.id.0, &text, secs, by).await?;
+    util::send_t(&bot, &state, &msg, "recurring_ok", &[&secs.to_string()]).await?;
+    Ok(())
+}
+
+/// /reset — wipe moderation configuration for this chat.
+pub async fn reset(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerResult {
+    if !util::admin_guard(&bot, &state, &msg, &me, false).await {
+        return Ok(());
+    }
+    repo::tasks_cfg::reset_chat(&state.pool, msg.chat.id.0).await?;
+    util::send_t(&bot, &state, &msg, "reset_ok", &[]).await?;
+    Ok(())
+}

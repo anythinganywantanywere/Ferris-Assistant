@@ -70,3 +70,6 @@ forgetspam_ok = Removed {$a0} spam samples.
 spamsample_added = Saved as a spam sample and deleted the message.
 tell_usage = Usage: /tell <user_id|@username> <message> (or reply to a message)
 tell_ok = Message saved for {$a0}.
+recurring_usage = Usage: /recurring <seconds (min 60)> <text> (or reply to a message)
+recurring_ok = Repeating this message every {$a0} seconds.
+reset_ok = Chat moderation settings have been reset.

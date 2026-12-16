@@ -1,6 +1,7 @@
 //! ferris-rs bootstrap: config, logging, DB/cache, HTTP endpoints, polling, graceful shutdown.
 
 mod http;
+mod tasks;
 
 use std::time::Duration;
 
@@ -48,6 +49,7 @@ async fn main() -> anyhow::Result<()> {
         .context("Redis connect failed")?;
     tracing::info!("database and cache connected");
 
+    let sched_pool = pool.clone();
     let http_state = http::HttpState {
         pool: pool.clone(),
         cache: cache.clone(),
@@ -63,6 +65,7 @@ async fn main() -> anyhow::Result<()> {
     let me = bot.get_me().await.context("Telegram getMe failed")?;
     tracing::info!(id = me.id.0, username = %me.username(), "telegram bot identity");
 
+    tasks::spawn(bot.clone(), sched_pool);
     let mut dispatcher = Dispatcher::builder(bot.clone(), ferris_bot::schema())
         .dependencies(dptree::deps![state])
         .build();

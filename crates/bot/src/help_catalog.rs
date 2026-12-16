@@ -1159,6 +1159,20 @@ pub static CATALOG: &[CmdInfo] = &[
         example: "/tell 123456789 ping me later",
     },
     CmdInfo {
+        name: "recurring",
+        module: "extra",
+        desc: "Repeats a message in this chat on a schedule.",
+        usage: "/recurring <seconds> <text> (or reply)",
+        example: "/recurring 3600 reminder text",
+    },
+    CmdInfo {
+        name: "reset",
+        module: "admin",
+        desc: "Wipes moderation settings for this chat (locks, disable list, blacklist, notes, filters, rules, greetings, antiflood, captcha).",
+        usage: "/reset",
+        example: "/reset",
+    },
+    CmdInfo {
         name: "timezone",
         module: "extra",
         desc: "Sets or shows the chat timezone.",

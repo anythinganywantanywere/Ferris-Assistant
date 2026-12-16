@@ -1712,3 +1712,100 @@ pub mod features_extra {
         Ok(rows)
     }
 }
+
+pub mod tasks_cfg {
+    use super::*;
+
+    pub async fn night_modes(pool: &PgPool) -> R<Vec<(i64, i32, i32, String)>> {
+        let rows: Vec<(i64, Option<i32>, Option<i32>, Option<String>)> = sqlx::query_as(
+            "SELECT chat_id, start_minute, end_minute, lock_types FROM night_mode_settings WHERE COALESCE(enabled,false) = true",
+        )
+        .fetch_all(pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(c, s, e, t)| s.map(|s| (c, s, e.unwrap_or(0), t.unwrap_or_default())))
+            .collect())
+    }
+
+    pub async fn digest_due(pool: &PgPool) -> R<Vec<(i64, String)>> {
+        let rows: Vec<(i64, Option<String>)> = sqlx::query_as(
+            "SELECT chat_id, destination FROM digest_settings WHERE COALESCE(enabled,false) = true AND (last_sent_at IS NULL OR last_sent_at < now() - interval '24 hours') LIMIT 20",
+        )
+        .fetch_all(pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| (r.0, r.1.unwrap_or_default()))
+            .collect())
+    }
+
+    pub async fn digest_mark(pool: &PgPool, chat_id: i64) -> R<()> {
+        sqlx::query("UPDATE digest_settings SET last_sent_at = now(), updated_at = now() WHERE chat_id = $1")
+            .bind(chat_id)
+            .execute(pool)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn recurring_due(pool: &PgPool) -> R<Vec<(i64, i64, String, i64)>> {
+        let rows: Vec<(i64, i64, Option<String>, i64)> = sqlx::query_as(
+            "SELECT id, chat_id, text, interval_seconds FROM recurring_messages WHERE COALESCE(enabled,false) = true AND (next_run_at IS NULL OR next_run_at <= now()) LIMIT 20",
+        )
+        .fetch_all(pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| (r.0, r.1, r.2.unwrap_or_default(), r.3))
+            .collect())
+    }
+
+    pub async fn recurring_mark(
+        pool: &PgPool,
+        id: i64,
+        msg_id: i64,
+        interval_seconds: i64,
+    ) -> R<()> {
+        sqlx::query("UPDATE recurring_messages SET last_message_id = $2, next_run_at = now() + make_interval(secs => $3), updated_at = now() WHERE id = $1")
+            .bind(id)
+            .bind(msg_id)
+            .bind(interval_seconds as f64)
+            .execute(pool)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn recurring_add(
+        pool: &PgPool,
+        chat_id: i64,
+        text: &str,
+        secs: i64,
+        by: i64,
+    ) -> R<()> {
+        sqlx::query("INSERT INTO recurring_messages (chat_id, text, interval_seconds, next_run_at, enabled, created_by, created_at, updated_at) VALUES ($1, $2, $3, now() + make_interval(secs => $3), true, $4, now(), now())")
+            .bind(chat_id)
+            .bind(text)
+            .bind(secs as f64)
+            .bind(by)
+            .execute(pool)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn reset_chat(pool: &PgPool, chat_id: i64) -> R<()> {
+        for sql in [
+            "DELETE FROM disable WHERE chat_id = $1",
+            "DELETE FROM locks WHERE chat_id = $1",
+            "DELETE FROM blacklists WHERE chat_id = $1",
+            "DELETE FROM filters WHERE chat_id = $1",
+            "DELETE FROM notes WHERE chat_id = $1",
+            "DELETE FROM rules WHERE chat_id = $1",
+            "DELETE FROM greetings WHERE chat_id = $1",
+            "DELETE FROM antiflood_settings WHERE chat_id = $1",
+            "DELETE FROM captcha_settings WHERE chat_id = $1",
+        ] {
+            let _ = sqlx::query(sql).bind(chat_id).execute(pool).await;
+        }
+        Ok(())
+    }
+}

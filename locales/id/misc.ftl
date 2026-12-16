@@ -70,3 +70,6 @@ forgetspam_ok = {$a0} sampel spam dihapus.
 spamsample_added = Disimpan sebagai sampel spam dan pesannya dihapus.
 tell_usage = Pemakaian: /tell <user_id|@username> <pesan> (atau reply pesan)
 tell_ok = Pesan disimpan untuk {$a0}.
+recurring_usage = Pemakaian: /recurring <detik (min 60)> <teks> (atau reply pesan)
+recurring_ok = Pesan diulang setiap {$a0} detik.
+reset_ok = Pengaturan moderasi chat sudah direset.
