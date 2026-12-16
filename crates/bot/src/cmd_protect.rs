@@ -565,6 +565,10 @@ pub async fn on_text(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
     crate::cmd_content::on_text(bot, msg, state).await
 }
 
+fn code_len(seed: u64) -> u32 {
+    (seed % 3) as u32
+}
+
 /// Track joins per chat and report (kick_new_join, raid_just_triggered).
 fn raid_hit(chat_id: i64, rt: Option<i32>, at: Option<i32>, auto: Option<i32>) -> (bool, bool) {
     let window = Duration::from_secs(rt.unwrap_or(60).max(1) as u64);
@@ -721,6 +725,24 @@ pub async fn on_join_captcha(bot: Bot, msg: Message, state: BotState, me: Me) ->
                 a, b
             ),
         )
+        .await?;
+        return Ok(());
+    }
+    if mode == "image" {
+        let len = code_len(seed);
+        let code: String = (0..4)
+            .map(|i| char::from(b'0' + ((seed >> (i * 6 + len)) % 10) as u8))
+            .collect();
+        PENDING_ANSWER
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert((chat_id, uid), code.clone());
+        let png = crate::antispam::make_captcha_png(&code);
+        bot.send_photo(
+            msg.chat.id,
+            teloxide::types::InputFile::memory(png).file_name("captcha.png"),
+        )
+        .caption("🔐 Captcha: ketik kode angka di gambar ini.")
         .await?;
         return Ok(());
     }

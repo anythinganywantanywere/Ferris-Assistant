@@ -271,7 +271,7 @@ pub async fn captchamode(bot: Bot, msg: Message, state: BotState, me: Me) -> Han
         return Ok(());
     }
     let mode = util::args_of(&msg).to_lowercase();
-    if !["math", "text"].contains(&mode.as_str()) {
+    if !["math", "text", "image"].contains(&mode.as_str()) {
         util::send_t(&bot, &state, &msg, "captchamode_usage", &[]).await?;
         return Ok(());
     }

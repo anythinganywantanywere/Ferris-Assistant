@@ -293,9 +293,140 @@ fn db_action_static(action: &str) -> Option<&'static str> {
     }
 }
 
+fn crc32(data: &[u8]) -> u32 {
+    let mut c = 0xffff_ffffu32;
+    for &b in data {
+        c ^= u32::from(b);
+        for _ in 0..8 {
+            c = if c & 1 != 0 {
+                (c >> 1) ^ 0xEDB8_8320
+            } else {
+                c >> 1
+            };
+        }
+    }
+    !c
+}
+
+fn adler32(data: &[u8]) -> u32 {
+    let (mut a, mut b) = (1u32, 0u32);
+    for &x in data {
+        a = (a + u32::from(x)) % 65521;
+        b = (b + a) % 65521;
+    }
+    (b << 16) | a
+}
+
+fn png_chunk(out: &mut Vec<u8>, typ: &[u8; 4], data: &[u8]) {
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    let mut crc_in = typ.to_vec();
+    crc_in.extend_from_slice(data);
+    out.extend_from_slice(typ);
+    out.extend_from_slice(data);
+    out.extend_from_slice(&crc32(&crc_in).to_be_bytes());
+}
+
+/// Render a short numeric captcha code into a tiny grayscale PNG.
+pub fn make_captcha_png(code: &str) -> Vec<u8> {
+    const W: usize = 160;
+    const H: usize = 64;
+    const SCALE: usize = 5;
+    const FONT: [[u8; 7]; 10] = [
+        [
+            0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110,
+        ],
+        [
+            0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
+        ],
+        [
+            0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b01000, 0b11111,
+        ],
+        [
+            0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110,
+        ],
+        [
+            0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010,
+        ],
+        [
+            0b11111, 0b10000, 0b10000, 0b11110, 0b00001, 0b00001, 0b11110,
+        ],
+        [
+            0b00110, 0b01000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110,
+        ],
+        [
+            0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000,
+        ],
+        [
+            0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110,
+        ],
+        [
+            0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100,
+        ],
+    ];
+    let mut px = vec![255u8; W * H];
+    for (i, ch) in code.chars().enumerate() {
+        if let Some(d) = ch.to_digit(10) {
+            let ox = 12 + i * 34;
+            let oy = 14;
+            for (row, bits) in FONT[d as usize].iter().enumerate() {
+                for col in 0..5 {
+                    if bits & (1 << (4 - col)) != 0 {
+                        for dy in 0..SCALE {
+                            for dx in 0..SCALE {
+                                let x = ox + col * SCALE + dx;
+                                let y = oy + row * SCALE + dy;
+                                if x < W && y < H {
+                                    px[y * W + x] = 0;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut raw = Vec::with_capacity(H * (W + 1));
+    for y in 0..H {
+        raw.push(0u8);
+        raw.extend_from_slice(&px[y * W..(y + 1) * W]);
+    }
+    let mut z = vec![0x78u8, 0x01];
+    let mut off = 0usize;
+    loop {
+        let end = (off + 65535).min(raw.len());
+        let last = end == raw.len();
+        z.push(if last { 1 } else { 0 });
+        let len = (end - off) as u16;
+        z.extend_from_slice(&len.to_le_bytes());
+        z.extend_from_slice(&(!len).to_le_bytes());
+        z.extend_from_slice(&raw[off..end]);
+        off = end;
+        if last {
+            break;
+        }
+    }
+    z.extend_from_slice(&adler32(&raw).to_be_bytes());
+    let mut out = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    let mut ihdr = Vec::new();
+    ihdr.extend_from_slice(&(W as u32).to_be_bytes());
+    ihdr.extend_from_slice(&(H as u32).to_be_bytes());
+    ihdr.extend_from_slice(&[8, 0, 0, 0, 0]);
+    png_chunk(&mut out, b"IHDR", &ihdr);
+    png_chunk(&mut out, b"IDAT", &z);
+    png_chunk(&mut out, b"IEND", &[]);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn captcha_png_has_valid_signature() {
+        let png = make_captcha_png("1234");
+        assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+        assert!(png.len() > 100);
+    }
 
     #[test]
     fn normalize_strips_punctuation_and_case() {
