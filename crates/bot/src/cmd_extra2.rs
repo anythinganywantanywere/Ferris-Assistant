@@ -577,6 +577,37 @@ pub async fn spamfilter(bot: Bot, msg: Message, state: BotState, me: Me) -> Hand
     toggler(bot, msg, state, me, "spam_filter_settings", "spamfilter").await
 }
 pub async fn spam(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerResult {
+    if let Some(rep) = msg.reply_to_message() {
+        let text = rep
+            .text()
+            .or_else(|| rep.caption())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if !text.is_empty() {
+            if !util::admin_guard(&bot, &state, &msg, &me, true).await {
+                return Ok(());
+            }
+            let norm = crate::antispam::normalize(&text);
+            let hash = crate::antispam::fnv1a_hex(&norm);
+            let sender = rep.from.as_ref().map(|u| u.id.0 as i64).unwrap_or(0);
+            let by = msg.from.as_ref().map(|u| u.id.0 as i64).unwrap_or(0);
+            repo::antispam_cfg::sample_add(
+                &state.pool,
+                msg.chat.id.0,
+                "spam",
+                &text,
+                &norm,
+                &hash,
+                sender,
+                by,
+            )
+            .await?;
+            let _ = bot.delete_message(msg.chat.id, rep.id).await;
+            util::send_t(&bot, &state, &msg, "spamsample_added", &[]).await?;
+            return Ok(());
+        }
+    }
     toggler(bot, msg, state, me, "spam_filter_settings", "spamfilter").await
 }
 

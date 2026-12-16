@@ -1473,3 +1473,98 @@ pub mod ferris_extra2 {
         Ok((chats.0, bans.0, admins.0))
     }
 }
+
+pub mod antispam_cfg {
+    use super::*;
+
+    pub type SpamCfg = (String, f64, bool, String, bool, bool, bool, bool);
+
+    /// Aggregated antispam switches for a chat:
+    /// (filter_mode, threshold, spamdb_enabled, spamdb_action,
+    ///  check_cas, check_lols, check_shared, ai_enabled)
+    pub async fn cfg(pool: &PgPool, chat_id: i64) -> R<SpamCfg> {
+        let f: Option<(String, f64)> =
+            sqlx::query_as("SELECT mode, threshold FROM spam_filter_settings WHERE chat_id = $1")
+                .bind(chat_id)
+                .fetch_optional(pool)
+                .await?;
+        let d: Option<(bool, String, bool, bool, bool)> = sqlx::query_as(
+            "SELECT enabled, action, check_cas, check_lols, check_shared \
+             FROM spam_db_settings WHERE chat_id = $1",
+        )
+        .bind(chat_id)
+        .fetch_optional(pool)
+        .await?;
+        let a: Option<(bool,)> =
+            sqlx::query_as("SELECT enabled FROM ai_spam_settings WHERE chat_id = $1")
+                .bind(chat_id)
+                .fetch_optional(pool)
+                .await?;
+        Ok((
+            f.as_ref()
+                .map(|x| x.0.clone())
+                .unwrap_or_else(|| "off".into()),
+            f.as_ref().map(|x| x.1).unwrap_or(0.85),
+            d.as_ref().map(|x| x.0).unwrap_or(false),
+            d.as_ref()
+                .map(|x| x.1.clone())
+                .unwrap_or_else(|| "ban".into()),
+            d.as_ref().map(|x| x.2).unwrap_or(false),
+            d.as_ref().map(|x| x.3).unwrap_or(false),
+            d.as_ref().map(|x| x.4).unwrap_or(false),
+            a.map(|x| x.0).unwrap_or(false),
+        ))
+    }
+
+    pub async fn samples(pool: &PgPool, chat_id: i64) -> R<Vec<(String, String)>> {
+        let rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT label, normalized FROM spam_samples WHERE chat_id = $1 ORDER BY id DESC LIMIT 400",
+        )
+        .bind(chat_id)
+        .fetch_all(pool)
+        .await?;
+        Ok(rows)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn sample_add(
+        pool: &PgPool,
+        chat_id: i64,
+        label: &str,
+        text: &str,
+        normalized: &str,
+        hash: &str,
+        sender_id: i64,
+        added_by: i64,
+    ) -> R<()> {
+        sqlx::query(
+            "INSERT INTO spam_samples \
+             (chat_id, label, text, normalized, content_hash, sender_id, added_by, owner_id, admin_ids) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, 0, '') \
+             ON CONFLICT (chat_id, content_hash) DO UPDATE SET \
+             label = EXCLUDED.label, text = EXCLUDED.text, normalized = EXCLUDED.normalized",
+        )
+        .bind(chat_id)
+        .bind(label)
+        .bind(text)
+        .bind(normalized)
+        .bind(hash)
+        .bind(sender_id)
+        .bind(added_by)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn shared_spam_exists(pool: &PgPool, hash: &str, chat_id: i64) -> R<bool> {
+        let row: (bool,) = sqlx::query_as(
+            "SELECT EXISTS(SELECT 1 FROM spam_samples \
+             WHERE content_hash = $1 AND label = 'spam' AND chat_id <> $2)",
+        )
+        .bind(hash)
+        .bind(chat_id)
+        .fetch_one(pool)
+        .await?;
+        Ok(row.0)
+    }
+}

@@ -301,6 +301,42 @@ pub async fn on_text(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
     let mut acted = false;
 
     if !is_admin {
+        // antispam: flood rate, spam samples, heuristics and spam db lookups
+        let body = msg.text().or_else(|| msg.caption()).unwrap_or("");
+        let verdict = crate::antispam::check(&state, chat_id, user_id, body).await;
+        if verdict.spam {
+            tracing::info!(
+                chat_id,
+                user_id,
+                reason = verdict.reason,
+                dry_run = verdict.dry_run,
+                "antispam hit"
+            );
+            if !verdict.dry_run {
+                let _ = bot.delete_message(msg.chat.id, msg.id).await;
+                match verdict.action {
+                    Some("ban") => {
+                        let _ = bot
+                            .ban_chat_member(ChatId(chat_id), UserId(user_id as u64))
+                            .send()
+                            .await;
+                    }
+                    Some("mute") => {
+                        let _ = bot
+                            .restrict_chat_member(
+                                ChatId(chat_id),
+                                UserId(user_id as u64),
+                                ChatPermissions::empty(),
+                            )
+                            .send()
+                            .await;
+                    }
+                    _ => {}
+                }
+                return Ok(());
+            }
+        }
+
         // locks
         let kinds = message_kinds(&msg);
         for kind in &kinds {

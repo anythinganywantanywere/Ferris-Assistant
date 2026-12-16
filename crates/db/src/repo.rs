@@ -6,8 +6,8 @@ use crate::DbError;
 use crate::models::*;
 
 pub use crate::repo_more::{
-    antiflood, bans, captcha, captcha_cfg, fed_extra, federations, ferris, ferris_extra,
-    ferris_extra2, greetings, logchannels, pins, reports,
+    antiflood, antispam_cfg, bans, captcha, captcha_cfg, fed_extra, federations, ferris,
+    ferris_extra, ferris_extra2, greetings, logchannels, pins, reports,
 };
 
 type R<T> = Result<T, DbError>;

@@ -8,6 +8,7 @@ use teloxide::prelude::*;
 use teloxide::types::CallbackQuery;
 use teloxide::utils::command::BotCommands;
 
+pub mod antispam;
 pub mod cmd_content;
 pub mod cmd_core;
 pub mod cmd_extra;
@@ -559,5 +560,28 @@ mod tests {
     #[test]
     fn rejects_unknown_command() {
         assert!(Command::parse("/nope", "ferrisassistant_bot").is_err());
+    }
+
+    #[test]
+    fn clearrules_alias_points_to_resetrules() {
+        assert!(matches!(
+            Command::parse("/clearrules", "ferrisassistant_bot"),
+            Ok(Command::ResetRules)
+        ));
+    }
+
+    #[test]
+    fn help_catalog_has_unique_commands() {
+        let mut names: Vec<&str> = help_catalog::CATALOG.iter().map(|c| c.name).collect();
+        let total = names.len();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(total, names.len());
+        assert_eq!(total, 210);
+        for c in help_catalog::CATALOG {
+            assert!(!c.desc.is_empty(), "{} needs a description", c.name);
+            assert!(!c.usage.is_empty(), "{} needs a usage", c.name);
+            assert!(!c.example.is_empty(), "{} needs an example", c.name);
+        }
     }
 }
