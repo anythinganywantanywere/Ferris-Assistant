@@ -632,6 +632,37 @@ pub async fn recurring(bot: Bot, msg: Message, state: BotState, me: Me) -> Handl
         return Ok(());
     }
     let args = util::args_of(&msg);
+    let low = args.trim().to_ascii_lowercase();
+    if low.is_empty() || low == "list" {
+        let rows = repo::tasks_cfg::recurring_list(&state.pool, msg.chat.id.0).await?;
+        if rows.is_empty() {
+            bot.send_message(msg.chat.id, "No recurring messages in this chat.")
+                .await?;
+        } else {
+            let mut out = String::from("Recurring messages:\n");
+            for (id, secs, text) in rows {
+                out.push_str(&format!("#{id} every {secs}s — {text}\n"));
+                if out.len() > 3500 {
+                    out.push_str("…\n");
+                    break;
+                }
+            }
+            bot.send_message(msg.chat.id, out).await?;
+        }
+        return Ok(());
+    }
+    if let Some(rest_id) = low.strip_prefix("del") {
+        let id: i64 = rest_id.trim().parse().unwrap_or(0);
+        let ok =
+            id > 0 && repo::tasks_cfg::recurring_delete(&state.pool, msg.chat.id.0, id).await?;
+        let reply = if ok {
+            format!("Deleted recurring #{id}.")
+        } else {
+            "Usage: /recurring del <id>".to_string()
+        };
+        bot.send_message(msg.chat.id, reply).await?;
+        return Ok(());
+    }
     let mut parts = args.splitn(2, char::is_whitespace);
     let secs: i64 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
     let rest = parts.next().unwrap_or("").trim().to_string();

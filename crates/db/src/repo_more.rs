@@ -1813,6 +1813,25 @@ pub mod tasks_cfg {
         Ok(())
     }
 
+    pub async fn recurring_list(pool: &PgPool, chat_id: i64) -> R<Vec<(i64, i64, String)>> {
+        let rows = sqlx::query_as::<_, (i64, i64, String)>(
+            "SELECT id, interval_seconds::bigint, text FROM recurring_messages WHERE chat_id = $1 AND COALESCE(enabled, true) ORDER BY id DESC LIMIT 20",
+        )
+        .bind(chat_id)
+        .fetch_all(pool)
+        .await?;
+        Ok(rows)
+    }
+
+    pub async fn recurring_delete(pool: &PgPool, chat_id: i64, id: i64) -> R<bool> {
+        let r = sqlx::query("DELETE FROM recurring_messages WHERE id = $1 AND chat_id = $2")
+            .bind(id)
+            .bind(chat_id)
+            .execute(pool)
+            .await?;
+        Ok(r.rows_affected() > 0)
+    }
+
     pub async fn recurring_add(
         pool: &PgPool,
         chat_id: i64,
