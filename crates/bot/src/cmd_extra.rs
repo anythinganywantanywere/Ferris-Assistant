@@ -360,3 +360,207 @@ pub async fn tell(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
     util::send_t(&bot, &state, &msg, "tell_ok", &[&name]).await?;
     Ok(())
 }
+
+const WEB_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+
+async fn http_json(url: &str) -> Option<serde_json::Value> {
+    reqwest::Client::builder()
+        .timeout(WEB_TIMEOUT)
+        .user_agent("ferris-assistant")
+        .build()
+        .ok()?
+        .get(url)
+        .send()
+        .await
+        .ok()?
+        .json()
+        .await
+        .ok()
+}
+
+/// /github <query> — search GitHub repositories.
+pub async fn github(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
+    let q = util::args_of(&msg);
+    if q.is_empty() {
+        util::send_t(&bot, &state, &msg, "web_usage", &["/github <query>"]).await?;
+        return Ok(());
+    }
+    let url = format!(
+        "https://api.github.com/search/repositories?q={}&per_page=3",
+        q.replace(' ', "+")
+    );
+    let lang = util::lang_for(&state, &msg).await;
+    let text = match http_json(&url).await {
+        Some(v) => {
+            let items = v
+                .get("items")
+                .and_then(|x| x.as_array())
+                .cloned()
+                .unwrap_or_default();
+            if items.is_empty() {
+                crate::i18n::t(&lang, "web_none")
+            } else {
+                items
+                    .iter()
+                    .filter_map(|it| {
+                        let name = it.get("full_name")?.as_str()?;
+                        let url = it.get("html_url")?.as_str()?;
+                        let stars = it
+                            .get("stargazers_count")
+                            .and_then(|s| s.as_u64())
+                            .unwrap_or(0);
+                        Some(format!(
+                            "• <a href=\"{}\">{}</a> ⭐ {stars}",
+                            util::esc(url),
+                            util::esc(name)
+                        ))
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            }
+        }
+        None => crate::i18n::t(&lang, "web_error"),
+    };
+    bot.send_message(msg.chat.id, text)
+        .parse_mode(teloxide::types::ParseMode::Html)
+        .await?;
+    Ok(())
+}
+
+/// /ud <term> — Urban Dictionary lookup.
+pub async fn ud(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
+    let term = util::args_of(&msg);
+    if term.is_empty() {
+        util::send_t(&bot, &state, &msg, "web_usage", &["/ud <term>"]).await?;
+        return Ok(());
+    }
+    let url = format!(
+        "https://api.urbandictionary.com/v0/define?term={}",
+        term.replace(' ', "+")
+    );
+    let lang = util::lang_for(&state, &msg).await;
+    let text = match http_json(&url).await {
+        Some(v) => v
+            .get("list")
+            .and_then(|l| l.as_array())
+            .and_then(|l| l.first())
+            .and_then(|d| d.get("definition"))
+            .and_then(|d| d.as_str())
+            .map(|d| {
+                format!(
+                    "<b>{}</b>\n{}",
+                    util::esc(&term),
+                    util::esc(&d.chars().take(600).collect::<String>())
+                )
+            })
+            .unwrap_or_else(|| crate::i18n::t(&lang, "web_none")),
+        None => crate::i18n::t(&lang, "web_error"),
+    };
+    bot.send_message(msg.chat.id, text)
+        .parse_mode(teloxide::types::ParseMode::Html)
+        .await?;
+    Ok(())
+}
+
+/// /wiki <query> — Wikipedia search (English Wikipedia).
+pub async fn wiki(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
+    let q = util::args_of(&msg);
+    if q.is_empty() {
+        util::send_t(&bot, &state, &msg, "web_usage", &["/wiki <query>"]).await?;
+        return Ok(());
+    }
+    let url = format!(
+        "https://en.wikipedia.org/w/api.php?action=query&list=search&srlimit=3&format=json&srsearch={}",
+        q.replace(' ', "+")
+    );
+    let lang = util::lang_for(&state, &msg).await;
+    let text = match http_json(&url).await {
+        Some(v) => {
+            let items = v
+                .get("query")
+                .and_then(|q| q.get("search"))
+                .and_then(|s| s.as_array())
+                .cloned()
+                .unwrap_or_default();
+            if items.is_empty() {
+                crate::i18n::t(&lang, "web_none")
+            } else {
+                items
+                    .iter()
+                    .filter_map(|it| {
+                        let title = it.get("title")?.as_str()?;
+                        Some(format!(
+                            "• <a href=\"https://en.wikipedia.org/wiki/{}\">{}</a>",
+                            util::esc(&title.replace(' ', "_")),
+                            util::esc(title)
+                        ))
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            }
+        }
+        None => crate::i18n::t(&lang, "web_error"),
+    };
+    bot.send_message(msg.chat.id, text)
+        .parse_mode(teloxide::types::ParseMode::Html)
+        .await?;
+    Ok(())
+}
+
+/// /tr <lang> <text> — translate using MyMemory.
+pub async fn tr(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
+    let args = util::args_of(&msg);
+    let mut parts = args.splitn(2, char::is_whitespace);
+    let target = parts.next().unwrap_or("").to_lowercase();
+    let text_in = parts.next().unwrap_or("").trim().to_string();
+    if target.is_empty() || text_in.is_empty() || target.len() > 5 {
+        util::send_t(&bot, &state, &msg, "web_usage", &["/tr <lang> <text>"]).await?;
+        return Ok(());
+    }
+    let pair = if target == "en" {
+        "id|en".to_string()
+    } else {
+        format!("en|{target}")
+    };
+    let url = format!(
+        "https://api.mymemory.translated.net/get?q={}&langpair={}",
+        text_in.replace(' ', "+"),
+        pair
+    );
+    let lang = util::lang_for(&state, &msg).await;
+    let out = match http_json(&url).await {
+        Some(v) => v
+            .get("responseData")
+            .and_then(|r| r.get("translatedText"))
+            .and_then(|t| t.as_str())
+            .map(str::to_string)
+            .unwrap_or_else(|| crate::i18n::t(&lang, "web_none")),
+        None => crate::i18n::t(&lang, "web_error"),
+    };
+    bot.send_message(msg.chat.id, util::esc(&out))
+        .parse_mode(teloxide::types::ParseMode::Html)
+        .await?;
+    Ok(())
+}
+
+/// /zombies — list users inactive for more than 30 days.
+pub async fn zombies(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
+    let list = repo::tasks_cfg::zombies(&state.pool, msg.chat.id.0).await?;
+    let text = if list.is_empty() {
+        crate::i18n::t(&util::lang_for(&state, &msg).await, "zombies_none")
+    } else {
+        list.iter()
+            .map(|(uid, name)| {
+                format!(
+                    "• <code>{uid}</code> {}",
+                    util::esc(name.as_deref().unwrap_or(""))
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    bot.send_message(msg.chat.id, text)
+        .parse_mode(teloxide::types::ParseMode::Html)
+        .await?;
+    Ok(())
+}

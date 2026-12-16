@@ -73,3 +73,7 @@ tell_ok = Pesan disimpan untuk {$a0}.
 recurring_usage = Pemakaian: /recurring <detik (min 60)> <teks> (atau reply pesan)
 recurring_ok = Pesan diulang setiap {$a0} detik.
 reset_ok = Pengaturan moderasi chat sudah direset.
+web_usage = Pemakaian: {$a0}
+web_none = Tidak ada hasil.
+web_error = Pencarian gagal. Coba lagi nanti.
+zombies_none = Tidak ada user tidak aktif.

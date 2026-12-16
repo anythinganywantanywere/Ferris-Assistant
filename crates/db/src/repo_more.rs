@@ -1794,6 +1794,15 @@ pub mod tasks_cfg {
         Ok(())
     }
 
+    pub async fn zombies(pool: &PgPool, _chat_id: i64) -> R<Vec<(i64, Option<String>)>> {
+        let rows: Vec<(i64, Option<String>)> = sqlx::query_as(
+            "SELECT user_id, name FROM users WHERE last_activity IS NULL OR last_activity < now() - interval '30 days' ORDER BY last_activity NULLS FIRST LIMIT 20",
+        )
+        .fetch_all(pool)
+        .await?;
+        Ok(rows)
+    }
+
     pub async fn reset_chat(pool: &PgPool, chat_id: i64) -> R<()> {
         for sql in [
             "DELETE FROM disable WHERE chat_id = $1",

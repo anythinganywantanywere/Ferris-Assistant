@@ -73,3 +73,7 @@ tell_ok = Message saved for {$a0}.
 recurring_usage = Usage: /recurring <seconds (min 60)> <text> (or reply to a message)
 recurring_ok = Repeating this message every {$a0} seconds.
 reset_ok = Chat moderation settings have been reset.
+web_usage = Usage: {$a0}
+web_none = Nothing found.
+web_error = Lookup failed. Try again later.
+zombies_none = No inactive users found.

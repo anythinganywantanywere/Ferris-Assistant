@@ -232,6 +232,11 @@ pub enum Command {
     Tell,
     Recurring,
     Reset,
+    Github,
+    Ud,
+    Wiki,
+    Tr,
+    Zombies,
     PrivateRules,
     RulesBtn,
     ResetRulesButton,
@@ -473,6 +478,11 @@ pub fn schema() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>> {
         .branch(dptree::case![Command::Tell].endpoint(cmd_extra::tell))
         .branch(dptree::case![Command::Recurring].endpoint(cmd_extra2::recurring))
         .branch(dptree::case![Command::Reset].endpoint(cmd_extra2::reset))
+        .branch(dptree::case![Command::Github].endpoint(cmd_extra::github))
+        .branch(dptree::case![Command::Ud].endpoint(cmd_extra::ud))
+        .branch(dptree::case![Command::Wiki].endpoint(cmd_extra::wiki))
+        .branch(dptree::case![Command::Tr].endpoint(cmd_extra::tr))
+        .branch(dptree::case![Command::Zombies].endpoint(cmd_extra::zombies))
         .branch(dptree::case![Command::PrivateRules].endpoint(cmd_extra2::privaterules))
         .branch(dptree::case![Command::RulesBtn].endpoint(cmd_extra2::rulesbtn))
         .branch(dptree::case![Command::ResetRulesButton].endpoint(cmd_extra2::resetrulesbutton))
@@ -629,7 +639,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(total, names.len());
-        assert_eq!(total, 213);
+        assert_eq!(total, 218);
         for c in help_catalog::CATALOG {
             assert!(!c.desc.is_empty(), "{} needs a description", c.name);
             assert!(!c.usage.is_empty(), "{} needs a usage", c.name);
