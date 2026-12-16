@@ -308,7 +308,27 @@ pub async fn on_leave(bot: Bot, msg: Message, state: BotState) -> HandlerResult 
             .map(|u| util::esc(&u.first_name))
             .unwrap_or_default();
         let text = text.replace("{name}", &name);
-        bot.send_message(msg.chat.id, text).await?;
+        let sent = bot.send_message(msg.chat.id, text).await?;
+        if repo::features_extra::greeting_flag(&state.pool, chat_id, "goodbye_clean_old")
+            .await
+            .unwrap_or(false)
+        {
+            if let Ok(Some(old)) =
+                repo::features_extra::greeting_last_msg(&state.pool, chat_id, "goodbye").await
+                && old != sent.id.0 as i64
+            {
+                let _ = bot
+                    .delete_message(msg.chat.id, teloxide::types::MessageId(old as i32))
+                    .await;
+            }
+            let _ = repo::features_extra::greeting_set_last_msg(
+                &state.pool,
+                chat_id,
+                "goodbye",
+                sent.id.0 as i64,
+            )
+            .await;
+        }
     }
     Ok(())
 }

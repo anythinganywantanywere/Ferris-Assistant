@@ -30,6 +30,8 @@ pub const LOCK_TYPES: &[&str] = &[
 
 type FloodMap = HashMap<(i64, i64), VecDeque<Instant>>;
 static FLOOD: LazyLock<Mutex<FloodMap>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+type RaidMap = HashMap<i64, (VecDeque<Instant>, Option<Instant>)>;
+static RAID: LazyLock<Mutex<RaidMap>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 static PENDING_CAPTCHA: LazyLock<Mutex<HashMap<(i64, i64), ()>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static SED_RE: LazyLock<Option<regex::Regex>> =
@@ -530,6 +532,32 @@ pub async fn on_text(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
     crate::cmd_content::on_text(bot, msg, state).await
 }
 
+/// Track joins per chat and report (kick_new_join, raid_just_triggered).
+fn raid_hit(chat_id: i64, rt: Option<i32>, at: Option<i32>, auto: Option<i32>) -> (bool, bool) {
+    let window = Duration::from_secs(rt.unwrap_or(60).max(1) as u64);
+    let action = Duration::from_secs(at.unwrap_or(60).max(1) as u64);
+    let threshold = auto.unwrap_or(0).max(0) as usize;
+    let now = Instant::now();
+    let mut map = RAID.lock().unwrap_or_else(|e| e.into_inner());
+    let entry = map
+        .entry(chat_id)
+        .or_insert_with(|| (VecDeque::new(), None));
+    while entry
+        .0
+        .front()
+        .is_some_and(|t| now.duration_since(*t) > window)
+    {
+        entry.0.pop_front();
+    }
+    entry.0.push_back(now);
+    let active = entry.1.is_some_and(|until| until > now);
+    if !active && threshold > 0 && entry.0.len() > threshold {
+        entry.1 = Some(now + action);
+        return (true, true);
+    }
+    (active, false)
+}
+
 /// Watcher: new member + captcha enabled → restrict and ask for button press.
 pub async fn on_join_captcha(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerResult {
     util::touch(&state, &msg).await;
@@ -537,6 +565,44 @@ pub async fn on_join_captcha(bot: Bot, msg: Message, state: BotState, me: Me) ->
     if let Ok((true, _)) = repo::ferris::cleaner_get(&state.pool, chat_id).await {
         let _ = bot.delete_message(msg.chat.id, msg.id).await;
         return Ok(());
+    }
+    // anti-raid and probation checks for the new member
+    if let Some(m) = msg.new_chat_members().and_then(|v| v.first())
+        && !m.is_bot
+    {
+        let target = UserId(m.id.0);
+        if let Ok(Some((rt, at, auto))) =
+            repo::ferris_extra2::antiraid_get(&state.pool, chat_id).await
+        {
+            let (kick, triggered) = raid_hit(chat_id, rt, at, auto);
+            if triggered {
+                let _ = bot
+                    .send_message(
+                        msg.chat.id,
+                        "🚨 Raid detected — new joins are being removed for a while.",
+                    )
+                    .await;
+            }
+            if kick {
+                let _ = bot.ban_chat_member(ChatId(chat_id), target).send().await;
+                return Ok(());
+            }
+        }
+        if let Ok(Some(secs)) = repo::features_extra::probation_duration(&state.pool, chat_id).await
+        {
+            let _ = bot
+                .restrict_chat_member(ChatId(chat_id), target, ChatPermissions::empty())
+                .send()
+                .await;
+            let bot2 = bot.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(secs as u64)).await;
+                let _ = bot2
+                    .restrict_chat_member(ChatId(chat_id), target, ChatPermissions::all())
+                    .send()
+                    .await;
+            });
+        }
     }
     if let Ok(Some(g)) = repo::greetings::get(&state.pool, chat_id).await
         && g.welcome_enabled.unwrap_or(false)

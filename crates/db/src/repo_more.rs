@@ -1649,6 +1649,26 @@ pub mod features_extra {
         Ok(())
     }
 
+    pub async fn ephemeral_enabled(pool: &PgPool, chat_id: i64) -> R<bool> {
+        let row: Option<(bool,)> = sqlx::query_as(
+            "SELECT COALESCE(enabled,false) FROM ephemeral_settings WHERE chat_id = $1",
+        )
+        .bind(chat_id)
+        .fetch_optional(pool)
+        .await?;
+        Ok(row.map(|r| r.0).unwrap_or(false))
+    }
+
+    pub async fn probation_duration(pool: &PgPool, chat_id: i64) -> R<Option<i64>> {
+        let row: Option<(Option<i32>,)> = sqlx::query_as(
+            "SELECT duration_seconds FROM probation_settings WHERE chat_id = $1 AND COALESCE(enabled,false) = true",
+        )
+        .bind(chat_id)
+        .fetch_optional(pool)
+        .await?;
+        Ok(row.and_then(|r| r.0).map(|d| d as i64).filter(|d| *d > 0))
+    }
+
     pub async fn pin_flags(pool: &PgPool, chat_id: i64) -> R<(bool, bool)> {
         let row: Option<(Option<bool>, Option<bool>)> = sqlx::query_as(
             "SELECT anti_channel_pin, clean_linked FROM pins WHERE chat_id = $1 AND msg_id = 0 LIMIT 1",

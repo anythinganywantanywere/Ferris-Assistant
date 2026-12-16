@@ -170,9 +170,23 @@ pub async fn send_t(
 ) -> Result<(), teloxide::RequestError> {
     let lang = lang_for(state, msg).await;
     let text = crate::i18n::tf(&lang, key, args);
-    bot.send_message(msg.chat.id, text)
+    let sent = bot
+        .send_message(msg.chat.id, text)
         .parse_mode(teloxide::types::ParseMode::Html)
         .await?;
+    if msg.chat.id.0 < 0
+        && repo::features_extra::ephemeral_enabled(&state.pool, msg.chat.id.0)
+            .await
+            .unwrap_or(false)
+    {
+        let bot2 = bot.clone();
+        let chat = msg.chat.id;
+        let mid = sent.id;
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            let _ = bot2.delete_message(chat, mid).await;
+        });
+    }
     Ok(())
 }
 
