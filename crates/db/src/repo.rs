@@ -374,15 +374,6 @@ pub mod rules {
         Ok(())
     }
 
-    pub async fn set_private(pool: &PgPool, chat_id: i64, private: bool) -> R<()> {
-        sqlx::query("UPDATE rules SET private = $2, updated_at = now() WHERE chat_id = $1")
-            .bind(chat_id)
-            .bind(private)
-            .execute(pool)
-            .await?;
-        Ok(())
-    }
-
     pub async fn clear(pool: &PgPool, chat_id: i64) -> R<()> {
         sqlx::query("UPDATE rules SET rules = '', updated_at = now() WHERE chat_id = $1")
             .bind(chat_id)

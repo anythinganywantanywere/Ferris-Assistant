@@ -28,7 +28,6 @@ pub use state::BotState;
 pub type HandlerResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;
 
 /// Number of command updates received (exposed by /metrics).
-pub static COMMANDS_HANDLED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub static MESSAGES_TOTAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub static CALLBACKS_TOTAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub static FLOOD_TRIGGERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -299,7 +298,6 @@ pub fn schema() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>> {
     let command = Update::filter_message()
         .filter_command::<Command>()
         .filter_async(|cmd: Command, msg: Message, state: BotState| async move {
-            COMMANDS_HANDLED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let name = format!("{cmd:?}").to_lowercase();
             inc_command(&name);
             if msg.chat.is_private() {

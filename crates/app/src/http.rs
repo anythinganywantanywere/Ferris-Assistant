@@ -67,7 +67,6 @@ async fn metrics(State(st): State<HttpState>) -> String {
         .unwrap_or(0);
     render_metrics(RenderInput {
         version: env!("CARGO_PKG_VERSION"),
-        commands: ferris_bot::COMMANDS_HANDLED.load(Ordering::Relaxed),
         by_name: &ferris_bot::command_counts(),
         messages: ferris_bot::MESSAGES_TOTAL.load(Ordering::Relaxed),
         callbacks: ferris_bot::CALLBACKS_TOTAL.load(Ordering::Relaxed),
@@ -80,7 +79,6 @@ async fn metrics(State(st): State<HttpState>) -> String {
 
 pub struct RenderInput<'a> {
     pub version: &'a str,
-    pub commands: u64,
     pub by_name: &'a [(String, u64)],
     pub messages: u64,
     pub callbacks: u64,
@@ -106,7 +104,6 @@ pub fn render_metrics(i: RenderInput<'_>) -> String {
             "ferris_commands_total{{command=\"{name}\"}} {n}\n"
         ));
     }
-    let _ = i.commands;
     out.push_str(&format!(
         "# HELP ferris_messages_total Group messages processed\n# TYPE ferris_messages_total counter\nferris_messages_total {}\n",
         i.messages
@@ -157,7 +154,6 @@ mod tests {
         let by = vec![("ban".to_string(), 3u64), ("help".to_string(), 1u64)];
         let out = render_metrics(RenderInput {
             version: "0.1.0",
-            commands: 4,
             by_name: &by,
             messages: 10,
             callbacks: 2,

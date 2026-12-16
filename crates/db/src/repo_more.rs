@@ -284,16 +284,6 @@ pub mod federations {
         Ok(res.rows_affected() > 0)
     }
 
-    pub async fn is_banned(pool: &PgPool, fed_id: &str, user_id: i64) -> R<bool> {
-        let row: Option<(i64,)> =
-            sqlx::query_as("SELECT 1 FROM federation_bans WHERE fed_id = $1 AND user_id = $2")
-                .bind(fed_id)
-                .bind(user_id)
-                .fetch_optional(pool)
-                .await?;
-        Ok(row.is_some())
-    }
-
     pub async fn chats(pool: &PgPool, fed_id: &str) -> R<Vec<i64>> {
         let rows: Vec<(i64,)> =
             sqlx::query_as("SELECT chat_id FROM federation_chats WHERE fed_id = $1")
