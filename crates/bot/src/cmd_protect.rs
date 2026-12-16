@@ -1,0 +1,615 @@
+//! Protection: locks, blacklists, antiflood, captcha.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
+
+use ferris_db::repo;
+use teloxide::prelude::*;
+use teloxide::types::Me;
+use teloxide::types::{
+    ChatId, ChatPermissions, InlineKeyboardButton, InlineKeyboardMarkup, UserId,
+};
+
+use crate::HandlerResult;
+use crate::state::BotState;
+use crate::util;
+
+pub const LOCK_TYPES: &[&str] = &[
+    "links",
+    "stickers",
+    "photos",
+    "videos",
+    "documents",
+    "audio",
+    "voice",
+    "animation",
+    "forwards",
+    "polls",
+];
+
+type FloodMap = HashMap<(i64, i64), VecDeque<Instant>>;
+static FLOOD: LazyLock<Mutex<FloodMap>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static PENDING_CAPTCHA: LazyLock<Mutex<HashMap<(i64, i64), ()>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+static SED_RE: LazyLock<Option<regex::Regex>> =
+    LazyLock::new(|| regex::Regex::new(r"^s/(.*?)/(.*?)/([a-z]*)$").ok());
+
+pub async fn lock(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerResult {
+    if !util::admin_guard(&bot, &state, &msg, &me, false).await {
+        return Ok(());
+    }
+    let kind = util::args_of(&msg).to_lowercase();
+    if !LOCK_TYPES.contains(&kind.as_str()) {
+        util::send_t(&bot, &state, &msg, "lock_usage", &[]).await?;
+        return Ok(());
+    }
+    repo::locks::set(&state.pool, msg.chat.id.0, &kind, true).await?;
+    util::send_t(&bot, &state, &msg, "lock_set", &[&kind]).await?;
+    Ok(())
+}
+
+pub async fn unlock(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerResult {
+    if !util::admin_guard(&bot, &state, &msg, &me, false).await {
+        return Ok(());
+    }
+    let kind = util::args_of(&msg).to_lowercase();
+    if !LOCK_TYPES.contains(&kind.as_str()) {
+        util::send_t(&bot, &state, &msg, "lock_usage", &[]).await?;
+        return Ok(());
+    }
+    repo::locks::set(&state.pool, msg.chat.id.0, &kind, false).await?;
+    util::send_t(&bot, &state, &msg, "lock_unset", &[&kind]).await?;
+    Ok(())
+}
+
+pub async fn locks(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
+    let list = repo::locks::list_locked(&state.pool, msg.chat.id.0).await?;
+    if list.is_empty() {
+        util::send_t(&bot, &state, &msg, "lock_none", &[]).await?;
+    } else {
+        let names = list
+            .iter()
+            .map(|l| l.lock_type.clone())
+            .collect::<Vec<_>>()
+            .join(", ");
+        util::send_t(&bot, &state, &msg, "lock_list", &[&names]).await?;
+    }
+    Ok(())
+}
+
+pub async fn locktypes(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
+    let names = LOCK_TYPES.to_vec().join(", ");
+    util::send_t(&bot, &state, &msg, "locktypes", &[&names]).await?;
+    Ok(())
+}
+
+pub async fn addblacklist(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerResult {
+    if !util::admin_guard(&bot, &state, &msg, &me, true).await {
+        return Ok(());
+    }
+    let args = util::args_of(&msg);
+    let mut parts = args.splitn(3, char::is_whitespace);
+    let Some(word) = parts.next().map(str::trim).filter(|w| !w.is_empty()) else {
+        util::send_t(&bot, &state, &msg, "bl_usage", &[]).await?;
+        return Ok(());
+    };
+    let action = parts.next().map(|a| a.to_lowercase());
+    let reason = parts.next().map(|r| r.trim().to_string());
+    let word = word.to_lowercase();
+    repo::blacklists::add(
+        &state.pool,
+        msg.chat.id.0,
+        &word,
+        action.as_deref(),
+        reason.as_deref(),
+    )
+    .await?;
+    util::send_t(&bot, &state, &msg, "bl_added", &[&util::esc(&word)]).await?;
+    Ok(())
+}
+
+pub async fn rmblacklist(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerResult {
+    if !util::admin_guard(&bot, &state, &msg, &me, false).await {
+        return Ok(());
+    }
+    let word = util::args_of(&msg).to_lowercase();
+    if repo::blacklists::remove(&state.pool, msg.chat.id.0, &word).await? {
+        util::send_t(&bot, &state, &msg, "bl_removed", &[&util::esc(&word)]).await?;
+    } else {
+        util::send_t(&bot, &state, &msg, "bl_not_found", &[&util::esc(&word)]).await?;
+    }
+    Ok(())
+}
+
+pub async fn blacklists(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
+    let list = repo::blacklists::list(&state.pool, msg.chat.id.0).await?;
+    if list.is_empty() {
+        util::send_t(&bot, &state, &msg, "bl_none", &[]).await?;
+    } else {
+        let names = list
+            .iter()
+            .map(|b| util::esc(&b.word))
+            .collect::<Vec<_>>()
+            .join(", ");
+        util::send_t(&bot, &state, &msg, "bl_list", &[&names]).await?;
+    }
+    Ok(())
+}
+
+pub async fn setflood(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerResult {
+    if !util::admin_guard(&bot, &state, &msg, &me, false).await {
+        return Ok(());
+    }
+    match util::args_of(&msg).trim().parse::<i64>() {
+        Ok(0) => {
+            repo::antiflood::set_limit(&state.pool, msg.chat.id.0, 0).await?;
+            util::send_t(&bot, &state, &msg, "flood_off", &[]).await?;
+        }
+        Ok(n) if n > 0 => {
+            repo::antiflood::set_limit(&state.pool, msg.chat.id.0, n).await?;
+            util::send_t(&bot, &state, &msg, "flood_set", &[&n.to_string()]).await?;
+        }
+        _ => util::send_t(&bot, &state, &msg, "flood_usage", &[]).await?,
+    }
+    Ok(())
+}
+
+pub async fn flood(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
+    match repo::antiflood::get(&state.pool, msg.chat.id.0).await? {
+        Some(a) if a.flood_limit.unwrap_or(0) > 0 => {
+            util::send_t(
+                &bot,
+                &state,
+                &msg,
+                "flood_current",
+                &[&a.flood_limit.unwrap_or(0).to_string()],
+            )
+            .await?;
+        }
+        _ => util::send_t(&bot, &state, &msg, "flood_off", &[]).await?,
+    }
+    Ok(())
+}
+
+pub async fn captcha(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerResult {
+    if !util::admin_guard(&bot, &state, &msg, &me, false).await {
+        return Ok(());
+    }
+    let arg = util::args_of(&msg).to_lowercase();
+    match arg.as_str() {
+        "on" => {
+            repo::captcha::set_enabled(&state.pool, msg.chat.id.0, true).await?;
+            util::send_t(&bot, &state, &msg, "captcha_on", &[]).await?;
+        }
+        "off" => {
+            repo::captcha::set_enabled(&state.pool, msg.chat.id.0, false).await?;
+            util::send_t(&bot, &state, &msg, "captcha_off", &[]).await?;
+        }
+        _ => util::send_t(&bot, &state, &msg, "captcha_usage", &[]).await?,
+    }
+    Ok(())
+}
+
+/// Detect whether a message carries one of the "locked" content kinds.
+fn message_kinds(msg: &Message) -> Vec<&'static str> {
+    let mut kinds = Vec::new();
+    if msg.sticker().is_some() {
+        kinds.push("stickers");
+    }
+    if msg.photo().is_some() {
+        kinds.push("photos");
+    }
+    if msg.video().is_some() {
+        kinds.push("videos");
+    }
+    if msg.document().is_some() {
+        kinds.push("documents");
+    }
+    if msg.audio().is_some() {
+        kinds.push("audio");
+    }
+    if msg.voice().is_some() {
+        kinds.push("voice");
+    }
+    if msg.animation().is_some() {
+        kinds.push("animation");
+    }
+    if msg.forward_origin().is_some() {
+        kinds.push("forwards");
+    }
+    if msg.poll().is_some() {
+        kinds.push("polls");
+    }
+    if let Some(entities) = msg.entities() {
+        let has_link = entities.iter().any(|e| {
+            matches!(
+                e.kind,
+                teloxide::types::MessageEntityKind::Url
+                    | teloxide::types::MessageEntityKind::TextLink { .. }
+            )
+        });
+        if has_link {
+            kinds.push("links");
+        }
+    }
+    kinds
+}
+
+/// Watcher on every group message: protection rules first, then content
+/// (notes/filters) via `cmd_content::on_text`.
+pub async fn on_text(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
+    util::touch(&state, &msg).await;
+    let chat_id = msg.chat.id.0;
+    if chat_id > 0 {
+        return crate::cmd_content::on_text(bot, msg, state).await;
+    }
+    let Some(user_id) = msg.from.as_ref().map(|u| u.id.0 as i64) else {
+        return Ok(());
+    };
+    // ignore bot's own messages / other bots
+    if msg.from.as_ref().is_some_and(|u| u.is_bot) {
+        return Ok(());
+    }
+    // AFK: sender returns
+    if let Ok(Some(_reason)) = repo::ferris::afk_get(&state.pool, user_id).await {
+        let _ = repo::ferris::afk_clear(&state.pool, user_id).await;
+        let _ = util::send_t(&bot, &state, &msg, "afk_off", &[]).await;
+    }
+    // AFK: someone replies to an AFK user
+    if let Some(rep) = msg.reply_to_message()
+        && let Some(u) = &rep.from
+        && let Ok(Some(reason)) = repo::ferris::afk_get(&state.pool, u.id.0 as i64).await
+    {
+        let name = util::esc(&u.first_name);
+        let _ = util::send_t(
+            &bot,
+            &state,
+            &msg,
+            "afk_notice",
+            &[&name, &util::esc(&reason)],
+        )
+        .await;
+    }
+    // sed: s/pattern/replacement/flags on a replied message
+    if let Some(rep) = msg.reply_to_message()
+        && let Some(rep_text) = rep.text()
+        && let Some(caps) = SED_RE
+            .as_ref()
+            .and_then(|r| r.captures(msg.text().unwrap_or("").trim()))
+    {
+        let pat = caps.get(1).map(|m| m.as_str()).unwrap_or("");
+        let repl = caps.get(2).map(|m| m.as_str()).unwrap_or("");
+        let flags = caps.get(3).map(|m| m.as_str()).unwrap_or("");
+        let pattern = if flags.contains('i') {
+            format!("(?i){pat}")
+        } else {
+            pat.to_string()
+        };
+        if let Ok(re) = regex::Regex::new(&pattern) {
+            let out = if flags.contains('g') {
+                re.replace_all(rep_text, repl).to_string()
+            } else {
+                re.replace(rep_text, repl).to_string()
+            };
+            let _ = bot.send_message(msg.chat.id, out).await;
+            return Ok(());
+        }
+    }
+    // Admins bypass locks/blacklist/antiflood? (admins are not flood-filtered)
+    let is_admin = util::is_admin(&bot, &state, chat_id, user_id).await;
+    let mut acted = false;
+
+    if !is_admin {
+        // locks
+        let kinds = message_kinds(&msg);
+        for kind in &kinds {
+            if repo::locks::is_locked(&state.pool, chat_id, kind)
+                .await
+                .unwrap_or(false)
+            {
+                let _ = bot.delete_message(msg.chat.id, msg.id).await;
+                acted = true;
+                break;
+            }
+        }
+
+        // blacklist words (token match)
+        if !acted && let Ok(list) = repo::blacklists::list(&state.pool, chat_id).await {
+            let text = msg
+                .text()
+                .or_else(|| msg.caption())
+                .unwrap_or("")
+                .to_lowercase();
+            let tokens: Vec<&str> = text
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .filter(|t| !t.is_empty())
+                .collect();
+            if let Some(hit) = list.iter().find(|b| {
+                let w = b.word.to_lowercase();
+                tokens.iter().any(|t| *t == w)
+            }) {
+                let _ = bot.delete_message(msg.chat.id, msg.id).await;
+                acted = true;
+                let action = match hit.action.clone() {
+                    Some(a) => a,
+                    None => repo::ferris::bl_action(&state.pool, chat_id)
+                        .await
+                        .unwrap_or_else(|_| "delete".to_string()),
+                };
+                match action.as_str() {
+                    "mute" => {
+                        let _ = bot
+                            .restrict_chat_member(
+                                ChatId(chat_id),
+                                UserId(user_id as u64),
+                                ChatPermissions::empty(),
+                            )
+                            .send()
+                            .await;
+                    }
+                    "ban" => {
+                        let _ = bot
+                            .ban_chat_member(ChatId(chat_id), UserId(user_id as u64))
+                            .send()
+                            .await;
+                    }
+                    "kick" => {
+                        let _ = bot
+                            .ban_chat_member(ChatId(chat_id), UserId(user_id as u64))
+                            .send()
+                            .await;
+                        let _ = bot
+                            .unban_chat_member(ChatId(chat_id), UserId(user_id as u64))
+                            .send()
+                            .await;
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        // antiflood (5 second window)
+        if !acted
+            && let Ok(Some(cfg)) = repo::antiflood::get(&state.pool, chat_id).await
+            && let Some(limit) = cfg.flood_limit
+            && limit > 0
+        {
+            let now = Instant::now();
+            let window = Duration::from_secs(5);
+            let count = {
+                let mut map = FLOOD.lock().unwrap_or_else(|e| e.into_inner());
+                let q = map.entry((chat_id, user_id)).or_default();
+                while q.front().is_some_and(|t| now.duration_since(*t) > window) {
+                    q.pop_front();
+                }
+                q.push_back(now);
+                q.len()
+            };
+            if count as i64 > limit {
+                let _ = bot.delete_message(msg.chat.id, msg.id).await;
+                let _ = util::send_t(&bot, &state, &msg, "flood_triggered", &[]).await;
+                match cfg.action.as_deref().unwrap_or("delete") {
+                    "mute" => {
+                        let _ = bot
+                            .restrict_chat_member(
+                                ChatId(chat_id),
+                                UserId(user_id as u64),
+                                ChatPermissions::empty(),
+                            )
+                            .send()
+                            .await;
+                    }
+                    "ban" => {
+                        let _ = bot
+                            .ban_chat_member(ChatId(chat_id), UserId(user_id as u64))
+                            .send()
+                            .await;
+                    }
+                    "kick" => {
+                        let _ = bot
+                            .ban_chat_member(ChatId(chat_id), UserId(user_id as u64))
+                            .send()
+                            .await;
+                        let _ = bot
+                            .unban_chat_member(ChatId(chat_id), UserId(user_id as u64))
+                            .send()
+                            .await;
+                    }
+                    _ => {}
+                }
+                return Ok(());
+            }
+        }
+    }
+
+    if acted {
+        return Ok(());
+    }
+    apply_reactions(&bot, &msg, &state, chat_id).await;
+    crate::cmd_content::on_text(bot, msg, state).await
+}
+
+/// Watcher: new member + captcha enabled → restrict and ask for button press.
+pub async fn on_join_captcha(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerResult {
+    util::touch(&state, &msg).await;
+    let chat_id = msg.chat.id.0;
+    if let Ok((true, _)) = repo::ferris::cleaner_get(&state.pool, chat_id).await {
+        let _ = bot.delete_message(msg.chat.id, msg.id).await;
+        return Ok(());
+    }
+    if let Ok(Some(g)) = repo::greetings::get(&state.pool, chat_id).await
+        && g.welcome_enabled.unwrap_or(false)
+        && let Some(text) = g.welcome_text.filter(|s| !s.trim().is_empty())
+    {
+        bot.send_message(msg.chat.id, text).await?;
+    }
+    if !repo::captcha::enabled(&state.pool, chat_id)
+        .await
+        .unwrap_or(false)
+    {
+        return Ok(());
+    }
+    if !util::bot_can_restrict(&bot, &me, chat_id).await {
+        return Ok(());
+    }
+    let Some(member) = msg.new_chat_members().and_then(|v| v.first()) else {
+        return Ok(());
+    };
+    if member.is_bot {
+        return Ok(());
+    }
+    let uid = member.id.0 as i64;
+    if let Err(err) = bot
+        .restrict_chat_member(
+            ChatId(chat_id),
+            UserId(uid as u64),
+            ChatPermissions::empty(),
+        )
+        .send()
+        .await
+    {
+        tracing::warn!(%err, "captcha restrict failed");
+        return Ok(());
+    }
+    PENDING_CAPTCHA
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert((chat_id, uid), ());
+    let lang = util::lang_for(&state, &msg).await;
+    let text = crate::i18n::tf(&lang, "captcha_text", &[&util::esc(&member.first_name)]);
+    let kb = InlineKeyboardMarkup::new(vec![vec![InlineKeyboardButton::callback(
+        crate::i18n::t(&lang, "captcha_button"),
+        format!("captcha:{chat_id}:{uid}"),
+    )]]);
+    bot.send_message(msg.chat.id, text)
+        .reply_markup(kb)
+        .parse_mode(teloxide::types::ParseMode::Html)
+        .await?;
+    Ok(())
+}
+
+/// Callback handler for `captcha:<chat_id>:<user_id>`.
+pub async fn on_captcha_callback(bot: Bot, q: CallbackQuery, state: BotState) -> HandlerResult {
+    let Some(data) = q.data.as_deref() else {
+        return Ok(());
+    };
+    let parts: Vec<&str> = data.split(':').collect();
+    if parts.len() != 3 || parts[0] != "captcha" {
+        return Ok(());
+    }
+    let (Ok(chat_id), Ok(user_id)) = (parts[1].parse::<i64>(), parts[2].parse::<i64>()) else {
+        return Ok(());
+    };
+    let clicker = q.from.id.0 as i64;
+    if clicker != user_id {
+        bot.answer_callback_query(q.id.clone())
+            .text(crate::i18n::t("en", "captcha_wrong_user"))
+            .await
+            .ok();
+        return Ok(());
+    }
+    let _ = bot
+        .restrict_chat_member(
+            ChatId(chat_id),
+            UserId(user_id as u64),
+            ChatPermissions::all(),
+        )
+        .send()
+        .await;
+    PENDING_CAPTCHA
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&(chat_id, user_id));
+    let _ = bot.answer_callback_query(q.id.clone()).text("OK").await;
+    if let Some(m) = q.message {
+        let mid = m.id();
+        if let Err(err) = bot
+            .edit_message_text(ChatId(chat_id), mid, crate::i18n::t("en", "captcha_ok"))
+            .await
+        {
+            tracing::debug!(%err, "captcha message edit failed");
+        }
+    }
+    let _ = state.pool;
+    Ok(())
+}
+
+/// Keyword reactions watcher helper (called from on_text).
+pub async fn apply_reactions(bot: &Bot, msg: &Message, state: &BotState, chat_id: i64) {
+    if let Ok(list) = repo::ferris::reaction_list(&state.pool, chat_id).await
+        && !list.is_empty()
+        && let Some(text) = msg.text()
+    {
+        let lower = text.to_lowercase();
+        let tokens: Vec<&str> = lower
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .filter(|t| !t.is_empty())
+            .collect();
+        if let Some((_, emoji)) = list
+            .iter()
+            .find(|(k, _)| tokens.iter().any(|t| *t == k.to_lowercase()))
+        {
+            let _ = bot
+                .set_message_reaction(msg.chat.id, msg.id)
+                .reaction(vec![teloxide::types::ReactionType::Emoji {
+                    emoji: emoji.clone(),
+                }])
+                .send()
+                .await;
+        }
+    }
+}
+
+/// Sticker blacklist watcher.
+pub async fn on_sticker(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
+    let chat_id = msg.chat.id.0;
+    if chat_id > 0 {
+        return Ok(());
+    }
+    let Some(sticker) = msg.sticker() else {
+        return Ok(());
+    };
+    let fid = sticker.file.id.0.clone();
+    if !repo::ferris::sticker_has(&state.pool, chat_id, &fid)
+        .await
+        .unwrap_or(false)
+    {
+        return Ok(());
+    }
+    let user_id = msg.from.as_ref().map(|u| u.id.0 as i64).unwrap_or(0);
+    let _ = bot.delete_message(msg.chat.id, msg.id).await;
+    let action = repo::ferris::sticker_action(&state.pool, chat_id)
+        .await
+        .unwrap_or_else(|_| "delete".to_string());
+    match action.as_str() {
+        "mute" => {
+            let _ = bot
+                .restrict_chat_member(
+                    ChatId(chat_id),
+                    UserId(user_id as u64),
+                    ChatPermissions::empty(),
+                )
+                .send()
+                .await;
+        }
+        "ban" => {
+            let _ = bot
+                .ban_chat_member(ChatId(chat_id), UserId(user_id as u64))
+                .send()
+                .await;
+        }
+        "kick" => {
+            let _ = bot
+                .ban_chat_member(ChatId(chat_id), UserId(user_id as u64))
+                .send()
+                .await;
+            let _ = bot
+                .unban_chat_member(ChatId(chat_id), UserId(user_id as u64))
+                .send()
+                .await;
+        }
+        _ => {}
+    }
+    Ok(())
+}
