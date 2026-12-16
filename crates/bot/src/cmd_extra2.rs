@@ -701,3 +701,40 @@ pub async fn importfbans(bot: Bot, msg: Message, state: BotState, me: Me) -> Han
     .await?;
     Ok(())
 }
+
+/// Callback `setg:<key>`: toggle a chat setting from the /settings panel.
+pub async fn on_settings_callback(bot: Bot, q: CallbackQuery, state: BotState) -> HandlerResult {
+    crate::CALLBACKS_TOTAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let Some(data) = q.data.clone() else {
+        return Ok(());
+    };
+    let Some(key) = data.strip_prefix("setg:") else {
+        return Ok(());
+    };
+    let table = match key {
+        "nightmode" => "night_mode_settings",
+        "digest" => "digest_settings",
+        "probation" => "probation_settings",
+        "aispam" => "ai_spam_settings",
+        "spamdb" => "spam_db_settings",
+        "spamfilter" => "spam_filter_settings",
+        "ephemeral" => "ephemeral_settings",
+        _ => return Ok(()),
+    };
+    let Some(m) = q.message.clone() else {
+        return Ok(());
+    };
+    let chat_id = m.chat().id.0;
+    let uid = q.from.id.0 as i64;
+    if !util::is_admin(&bot, &state, chat_id, uid).await {
+        let _ = bot
+            .answer_callback_query(q.id.clone())
+            .text("admin only")
+            .await;
+        return Ok(());
+    }
+    let v = repo::ferris_extra2::toggle_enabled(&state.pool, table, chat_id).await?;
+    let label = format!("{key}: {}", if v { "on" } else { "off" });
+    let _ = bot.answer_callback_query(q.id.clone()).text(label).await;
+    Ok(())
+}

@@ -1009,9 +1009,30 @@ pub async fn settings(bot: Bot, msg: Message, state: BotState) -> HandlerResult 
         .unwrap_or((false, false));
     let (svc, blue) = repo::ferris::cleaner_get(&state.pool, cid).await?;
     let text = format!(
-        "language: {lang}\nwarn_limit: {warn_limit}\nwarn_mode: {warn_mode}\ncaptcha: {captcha}\nflood_limit: {flood}\nlocks: {locks}\nnotes: {notes}\nfilters: {filters}\nwelcome: {welcome}\ngoodbye: {goodbye}\ncleanservice: {svc}\ncleanbluetext: {blue}"
+        "language: {lang}\nwarn_limit: {warn_limit}\nwarn_mode: {warn_mode}\ncaptcha: {captcha}\nflood_limit: {flood}\nlocks: {locks}\nnotes: {notes}\nfilters: {filters}\nwelcome: {welcome}\ngoodbye: {goodbye}\ncleanservice: {svc}\ncleanbluetext: {blue}\n\nTap a switch to toggle it:"
     );
-    bot.send_message(msg.chat.id, text).await?;
+    let toggles = [
+        ("nightmode", "nightmode"),
+        ("digest", "digest"),
+        ("probation", "probation"),
+        ("aispam", "aispam"),
+        ("spamdb", "spamdb"),
+        ("spamfilter", "spamfilter"),
+        ("ephemeral", "ephemeral"),
+    ];
+    let rows: Vec<Vec<teloxide::types::InlineKeyboardButton>> = toggles
+        .chunks(2)
+        .map(|c| {
+            c.iter()
+                .map(|(k, _)| {
+                    teloxide::types::InlineKeyboardButton::callback(*k, format!("setg:{k}"))
+                })
+                .collect()
+        })
+        .collect();
+    bot.send_message(msg.chat.id, text)
+        .reply_markup(teloxide::types::InlineKeyboardMarkup::new(rows))
+        .await?;
     Ok(())
 }
 

@@ -603,6 +603,10 @@ pub fn schema() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>> {
         .filter(|q: CallbackQuery| q.data.as_deref().is_some_and(|d| d.starts_with("captcha:")))
         .endpoint(cmd_protect::on_captcha_callback);
 
+    let settings_cb = Update::filter_callback_query()
+        .filter(|q: CallbackQuery| q.data.as_deref().is_some_and(|d| d.starts_with("setg:")))
+        .endpoint(cmd_extra2::on_settings_callback);
+
     let help_cb = Update::filter_callback_query()
         .filter(|q: CallbackQuery| {
             q.data
@@ -620,6 +624,7 @@ pub fn schema() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>> {
         .branch(text)
         .branch(callback)
         .branch(help_cb)
+        .branch(settings_cb)
 }
 
 #[cfg(test)]
