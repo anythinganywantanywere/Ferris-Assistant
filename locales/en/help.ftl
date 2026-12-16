@@ -1,0 +1,27 @@
+## en — help
+help_header = What do you need help with?
+help_footer = Tap a module to browse its commands.
+help_module_not_found = Module not found. Use /help to see modules.
+help_core = Basic commands (/start /ping /id /help /lang).
+help_moderation = Ban, kick, mute, warns and log channel.
+help_content = Notes, filters, rules, welcome and goodbye.
+help_protection = Locks, blacklists, antiflood and captcha.
+help_federation = Federations and global bans.
+help_extra = Extended moderation, admin, federation and settings tools.
+help_btn_back = ◀ Back
+help_btn_close = ✖ Close
+help_admin = Admin and group management tools.
+help_module_page = Page {$a0}/{$a1} — {$a2} commands
+help_btn_prev = ‹ Prev
+help_btn_next = Next ›
+help_cmd_usage = How to use
+help_cmd_module = Module
+help_home_hint = Pick a module below — everything is a button, no typing needed.
+help_module_hint = Tap a command below to see how it works.
+help_example_title = Example
+help_tip_title = Notes
+help_tip_reply = You can also reply to the target's message and run the command.
+help_tip_optional = Arguments in [square brackets] are optional.
+help_tip_replace = Replace the text inside &lt;angle brackets&gt; with the real value.
+help_tip_none = No arguments needed — just run the command.
+help_btn_menu = 🏠 Menu

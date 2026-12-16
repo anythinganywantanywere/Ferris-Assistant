@@ -602,7 +602,7 @@ mod tests {
 
     #[test]
     fn named_placeholders_are_replaced() {
-        let s = i18n::tfn("en", "gban_enforced", &[("0", "Bob"), ("1", "spam")]);
+        let s = i18n::tfn("en", "gban_enforced", &[("a0", "Bob"), ("a1", "spam")]);
         assert!(s.contains("Bob") && s.contains("spam"));
     }
 

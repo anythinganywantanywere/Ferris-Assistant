@@ -1,0 +1,25 @@
+## en — protection
+lock_usage = Usage: /lock &lt;type&gt; | /unlock &lt;type&gt;. See /locktypes.
+lock_set = Locked {$a0}.
+lock_unset = Unlocked {$a0}.
+lock_none = No locks set.
+lock_list = Locked: {$a0}
+locktypes = Lockable types: {$a0}
+captcha_usage = Usage: /captcha on|off
+captcha_on = Captcha enabled.
+captcha_off = Captcha disabled.
+captcha_text = Welcome {$a0}! Press the button below to verify you are human.
+captcha_button = Verify
+captcha_ok = Verified.
+captcha_wrong_user = Only the new member can press this button.
+captchamode_usage = Usage: /captchamode math|text
+captchatime_usage = Usage: /captchatime &lt;seconds 1-10&gt;
+captchamax_usage = Usage: /captchamaxattempts &lt;1-3&gt;
+captchaaction_usage = Usage: /captchaaction kick|ban|mute
+blacklistmode_usage = Usage: /blacklistmode delete|mute|ban|kick
+blacklistmode_set = Default blacklist action set to {$a0}.
+blaction_usage = Usage: /blaction &lt;word&gt; delete|mute|ban|kick|warn
+blaction_ok = Blacklist action for '{$a0}' updated.
+remallbl_ok = Removed {$a0} blacklist words.
+captchaclear_ok = Cleared {$a0} pending captcha attempts.
+captchapending_ok = Pending captcha attempts: {$a0}

@@ -1,0 +1,27 @@
+## id — help
+help_header = Mau bantuan apa?
+help_footer = Klik modulnya buat lihat command-nya.
+help_module_not_found = Modul tidak ditemukan. Pakai /help untuk daftar modul.
+help_core = Command dasar (/start /ping /id /help /lang).
+help_moderation = Ban, kick, mute, warn, dan log channel.
+help_content = Notes, filters, rules, welcome, dan goodbye.
+help_protection = Locks, blacklist, antiflood, dan captcha.
+help_federation = Federasi dan global ban.
+help_extra = Alat tambahan moderasi, admin, federasi, dan pengaturan.
+help_btn_back = ◀ Kembali
+help_btn_close = ✖ Tutup
+help_admin = Alat admin dan manajemen grup.
+help_module_page = Halaman {$a0}/{$a1} — {$a2} command
+help_btn_prev = ‹ Sebelumnya
+help_btn_next = Berikutnya ›
+help_cmd_usage = Cara pakai
+help_cmd_module = Modul
+help_home_hint = Pilih modul di bawah — semuanya tombol, gak perlu ngetik.
+help_module_hint = Klik command di bawah buat lihat cara pakainya.
+help_example_title = Contoh
+help_tip_title = Catatan
+help_tip_reply = Bisa juga balas pesan target lalu jalankan command.
+help_tip_optional = Argumen dalam [kurung siku] opsional.
+help_tip_replace = Ganti teks dalam &lt;kurung runcing&gt; dengan nilai aslinya.
+help_tip_none = Tidak butuh argumen — cukup ketik commandnya.
+help_btn_menu = 🏠 Menu

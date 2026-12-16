@@ -28,6 +28,9 @@ Ferris Assistant is a Telegram group management bot written in Rust — fast, mo
 - [Testing](#testing)
 - [Docker & CI](#docker--ci)
 - [Useful Examples](#useful-examples)
+- [Internal Architecture](#internal-architecture)
+- [Internationalization](#internationalization)
+- [Contributing](#contributing)
 - [Notes & Known Limits](#notes--known-limits)
 - [Acknowledgements](#acknowledgements)
 - [License](#license)
@@ -44,7 +47,7 @@ Ferris Assistant is a Telegram group management bot written in Rust — fast, mo
 - **Federation system** — create/join federations, fed bans propagated across chats, fed admins, subscriptions, fed logs
 - **Approvals & join control** — approved users list, captcha for join requests, auto-approve
 - **Extras** — AFK, keyword reactions, connections (PM ↔ chat), user bio/info, approvals, antispam toggles, digest/nightmode/probation settings, timezone, chat photo
-- **Localization** — English and Indonesian (`/lang en|id`)
+- **Localization** — English and Indonesian (`/lang en|id`) via Fluent (`.ftl`) bundles, split per module and embedded at compile time; 120s language cache
 - **Two run modes** — long polling for quick local runs, webhook + axum server for production
 - **Ops-ready** — `/health`, `/ready`, Prometheus `/metrics`, graceful shutdown (SIGTERM)
 - **PostgreSQL migrations** bundled and applied automatically on start (`AUTO_MIGRATE=true`)
@@ -87,8 +90,8 @@ ferris-assistant/
 ├── .env.example               # Example configuration
 ├── .github/workflows/ci.yml   # fmt / clippy / test on push & PR
 ├── locales/
-│   ├── en.yml                 # English strings
-│   └── id.yml                 # Indonesian strings
+│   ├── en/                    # English Fluent files (core, moderation, ...)
+│   └── id/                    # Indonesian Fluent files
 ├── migrations/                # SQL migrations
 ├── docs/                      # Architecture, inventory, status, specs
 ├── analysis/                  # Mock Bot API servers + e2e scripts
@@ -392,6 +395,58 @@ cargo test --workspace
 ```
 
 ---
+
+## Internal Architecture
+
+```
+Telegram update
+   │
+   ▼
+teloxide dispatcher ──► schema()  (crates/bot/src/lib.rs)
+   │                     ├─ command branch (filter_command + /disable check)
+   │                     ├─ text watcher  (cmd_protect::on_text)
+   │                     │     ├─ AFK / brb, gban enforcement
+   │                     │     ├─ antispam (rate limit, samples, heuristics, spam db)
+   │                     │     ├─ locks, blacklist, antiflood, filters, notes, reactions
+   │                     │     └─ @admin report trigger
+   │                     ├─ join / leave / sticker handlers
+   │                     └─ callback branch (captcha verify, help menu)
+   │
+   ▼
+json_handler ──► command handlers (cmd_mod, cmd_content, cmd_protect, ...)
+   │
+   ├─► ferris-db      (SQLx pool, repositories, migrations)
+   ├─► ferris-cache   (Redis read-through, admin cache, run types)
+   └─► ferris-core    (Config from env, tracing setup)
+```
+
+- `ferris-app` boots config → PostgreSQL (optional auto-migrate) → Redis → HTTP server → dispatcher (polling or webhook).
+- Every command passes the `/disable` check only for group chats; the handler itself calls `util::admin_guard` for permission checks.
+- Antispam state: sliding-window rate limiter and spam-db verdict cache live in memory; rules/samples live in Postgres.
+- Errors in handlers are logged by teloxide's error handler; no panics in handler paths.
+
+## Internationalization
+
+- Locale files: `locales/{en,id}/<module>.ftl` (Fluent), eight groups per language.
+- Embedded at compile time with `include_str!` — the binary needs no locale files at runtime.
+- API: `i18n::t(lang, key)`, `i18n::tf(lang, key, &[args])` for positional `{0}` placeholders (mapped to Fluent `{$a0}`), and `i18n::tfn(lang, key, &[("name", value)])` for named placeholders.
+- Chat language is cached for 120 seconds; `/lang` clears the cache entry.
+- Missing keys fall back to English and then to the key itself.
+
+## Contributing
+
+1. Fork and branch off `main`.
+2. Run the quality gates before opening a PR:
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace   # needs DATABASE_URL and REDIS_TEST_URL
+```
+
+3. Add new commands in the `Command` enum + a branch in `schema()`, and register the command in `help_catalog.rs` so it appears in the inline help menu.
+4. Keep secrets out of commits; `.env` stays ignored.
+5. For user-facing text, add the key to both `locales/en` and `locales/id` FTL files.
 
 ## Notes & Known Limits
 

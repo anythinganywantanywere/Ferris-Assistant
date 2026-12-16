@@ -1,0 +1,25 @@
+## id — protection
+lock_usage = Pemakaian: /lock &lt;tipe&gt; | /unlock &lt;tipe&gt;. Lihat /locktypes.
+lock_set = {$a0} dikunci.
+lock_unset = {$a0} dibuka.
+lock_none = Tidak ada lock.
+lock_list = Terkunci: {$a0}
+locktypes = Tipe lock: {$a0}
+captcha_usage = Pemakaian: /captcha on|off
+captcha_on = Captcha diaktifkan.
+captcha_off = Captcha dimatikan.
+captcha_text = Selamat datang {$a0}! Tekan tombol di bawah untuk verifikasi.
+captcha_button = Verifikasi
+captcha_ok = Terverifikasi.
+captcha_wrong_user = Hanya member baru yang bisa menekan tombol ini.
+captchamode_usage = Pemakaian: /captchamode math|text
+captchatime_usage = Pemakaian: /captchatime &lt;detik 1-10&gt;
+captchamax_usage = Pemakaian: /captchamaxattempts &lt;1-3&gt;
+captchaaction_usage = Pemakaian: /captchaaction kick|ban|mute
+blacklistmode_usage = Pemakaian: /blacklistmode delete|mute|ban|kick
+blacklistmode_set = Aksi default blacklist diset {$a0}.
+blaction_usage = Pemakaian: /blaction &lt;kata&gt; delete|mute|ban|kick|warn
+blaction_ok = Aksi blacklist untuk '{$a0}' diperbarui.
+remallbl_ok = {$a0} kata blacklist dihapus.
+captchaclear_ok = {$a0} percobaan captcha dihapus.
+captchapending_ok = Percobaan captcha pending: {$a0}
