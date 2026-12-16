@@ -1,0 +1,10 @@
+[package]
+name = "ferris-import-legacy"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+ferris-db = { version = "0.1.0", path = "../db" }
+anyhow = "1.0.105"
+sqlx = { version = "0.9.1", features = ["runtime-tokio", "tls-rustls", "postgres"] }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros"] }

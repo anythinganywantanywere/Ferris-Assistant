@@ -1,0 +1,17 @@
+[package]
+name = "ferris-app"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+ferris-bot = { version = "0.1.0", path = "../bot" }
+ferris-cache = { version = "0.1.0", path = "../cache" }
+ferris-core = { version = "0.1.0", path = "../core" }
+ferris-db = { version = "0.1.0", path = "../db" }
+anyhow = "1.0.105"
+axum = "0.8.9"
+dotenvy = "0.15.7"
+reqwest = "0.13.5"
+teloxide = { version = "0.17.0", default-features = false, features = ["macros", "throttle", "rustls", "ctrlc_handler", "webhooks-axum"] }
+tokio = { version = "1.54.2", features = ["full"] }
+tracing = "0.1.45"
