@@ -1717,7 +1717,8 @@ pub mod tasks_cfg {
     use super::*;
 
     pub async fn night_modes(pool: &PgPool) -> R<Vec<(i64, i32, i32, String)>> {
-        let rows: Vec<(i64, Option<i32>, Option<i32>, Option<String>)> = sqlx::query_as(
+        type NightRow = (i64, Option<i32>, Option<i32>, Option<String>);
+        let rows: Vec<NightRow> = sqlx::query_as(
             "SELECT chat_id, start_minute, end_minute, lock_types FROM night_mode_settings WHERE COALESCE(enabled,false) = true",
         )
         .fetch_all(pool)
@@ -1749,7 +1750,8 @@ pub mod tasks_cfg {
     }
 
     pub async fn recurring_due(pool: &PgPool) -> R<Vec<(i64, i64, String, i64)>> {
-        let rows: Vec<(i64, i64, Option<String>, i64)> = sqlx::query_as(
+        type RecurringRow = (i64, i64, Option<String>, i64);
+        let rows: Vec<RecurringRow> = sqlx::query_as(
             "SELECT id, chat_id, text, interval_seconds FROM recurring_messages WHERE COALESCE(enabled,false) = true AND (next_run_at IS NULL OR next_run_at <= now()) LIMIT 20",
         )
         .fetch_all(pool)
