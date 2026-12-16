@@ -12,6 +12,7 @@ pub fn spawn(bot: Bot, pool: PgPool) {
         let mut tick = tokio::time::interval(Duration::from_secs(30));
         loop {
             tick.tick().await;
+            ferris_bot::cleanup_caches();
             night_mode(&pool).await;
             digest(&bot, &pool).await;
             recurring(&bot, &pool).await;

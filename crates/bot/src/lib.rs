@@ -643,6 +643,15 @@ pub fn schema() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>> {
         .branch(run_cb)
 }
 
+/// Sweep periodic in-memory watcher maps (called from the scheduler tick).
+pub fn cleanup_caches() {
+    crate::antispam::cleanup_maps();
+    crate::cmd_protect::cleanup_maps();
+    if let Ok(mut m) = cmd_last_seen().lock() {
+        m.retain(|_, t| t.elapsed() < std::time::Duration::from_secs(60));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

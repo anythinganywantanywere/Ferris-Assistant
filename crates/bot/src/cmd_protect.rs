@@ -35,6 +35,8 @@ static RAID: LazyLock<Mutex<RaidMap>> = LazyLock::new(|| Mutex::new(HashMap::new
 type PendingAnswer = HashMap<(i64, i64), (String, Instant)>;
 static PENDING_ANSWER: LazyLock<Mutex<PendingAnswer>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+static CAPTCHA_TRIES: LazyLock<Mutex<HashMap<(i64, i64), i32>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 static PENDING_CAPTCHA: LazyLock<Mutex<HashMap<(i64, i64), ()>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static SED_RE: LazyLock<Option<regex::Regex>> =
@@ -294,9 +296,71 @@ pub async fn on_text(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .remove(&(chat_id, user_id));
+            CAPTCHA_TRIES
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&(chat_id, user_id));
             let _ = util::send_t(&bot, &state, &msg, "captcha_ok", &[]).await;
         } else {
             let _ = bot.delete_message(msg.chat.id, msg.id).await;
+            let tries = {
+                let mut map = CAPTCHA_TRIES.lock().unwrap_or_else(|e| e.into_inner());
+                let e = map.entry((chat_id, user_id)).or_insert(0);
+                *e += 1;
+                *e
+            };
+            let max_attempts = repo::captcha_cfg::get_max_attempts(&state.pool, chat_id)
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or(3);
+            if tries >= max_attempts {
+                let action = repo::captcha_cfg::get_failure_action(&state.pool, chat_id)
+                    .await
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(|| "kick".to_string());
+                CAPTCHA_TRIES
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&(chat_id, user_id));
+                PENDING_ANSWER
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&(chat_id, user_id));
+                PENDING_CAPTCHA
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&(chat_id, user_id));
+                match action.as_str() {
+                    "ban" => {
+                        let _ = bot
+                            .ban_chat_member(ChatId(chat_id), UserId(user_id as u64))
+                            .send()
+                            .await;
+                    }
+                    "mute" => {
+                        let _ = bot
+                            .restrict_chat_member(
+                                ChatId(chat_id),
+                                UserId(user_id as u64),
+                                ChatPermissions::empty(),
+                            )
+                            .send()
+                            .await;
+                    }
+                    _ => {
+                        let _ = bot
+                            .ban_chat_member(ChatId(chat_id), UserId(user_id as u64))
+                            .send()
+                            .await;
+                        let _ = bot
+                            .unban_chat_member(ChatId(chat_id), UserId(user_id as u64))
+                            .send()
+                            .await;
+                    }
+                }
+            }
         }
         return Ok(());
     }
@@ -954,5 +1018,25 @@ mod tests {
         assert!(!k2 && !t2);
         assert!(k3 && t3);
         assert!(k4);
+    }
+}
+
+/// Periodic cleanup for watcher in-memory maps.
+pub fn cleanup_maps() {
+    let now = Instant::now();
+    if let Ok(mut m) = PENDING_ANSWER.lock() {
+        m.retain(|_, (_, deadline)| *deadline > now);
+    }
+    if let Ok(mut m) = CAPTCHA_TRIES.lock() {
+        if m.len() > 5000 {
+            m.clear();
+        }
+    }
+    if let Ok(mut m) = RAID.lock() {
+        m.retain(|_, (q, until)| {
+            until.is_some_and(|u| u > now)
+                || q.back()
+                    .is_some_and(|t| now.duration_since(*t) < Duration::from_secs(3600))
+        });
     }
 }

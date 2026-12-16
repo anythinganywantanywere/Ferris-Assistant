@@ -526,6 +526,24 @@ pub mod captcha_cfg {
         Ok(row.and_then(|r| r.0))
     }
 
+    pub async fn get_max_attempts(pool: &PgPool, chat_id: i64) -> R<Option<i32>> {
+        let row: Option<(Option<i32>,)> =
+            sqlx::query_as("SELECT max_attempts FROM captcha_settings WHERE chat_id = $1")
+                .bind(chat_id)
+                .fetch_optional(pool)
+                .await?;
+        Ok(row.and_then(|r| r.0))
+    }
+
+    pub async fn get_failure_action(pool: &PgPool, chat_id: i64) -> R<Option<String>> {
+        let row: Option<(Option<String>,)> =
+            sqlx::query_as("SELECT failure_action FROM captcha_settings WHERE chat_id = $1")
+                .bind(chat_id)
+                .fetch_optional(pool)
+                .await?;
+        Ok(row.and_then(|r| r.0))
+    }
+
     pub async fn get_timeout(pool: &PgPool, chat_id: i64) -> R<Option<i32>> {
         let row: Option<(Option<i32>,)> =
             sqlx::query_as("SELECT timeout FROM captcha_settings WHERE chat_id = $1")

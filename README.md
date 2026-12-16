@@ -274,9 +274,9 @@ All commands are also listed inside the inline help menu. Counts below match the
 | 🛡 **Moderation** | 38 | `ban` `unban` `kick` `mute` `warn` `warns` `setwarnlimit` `setwarnmode` `tban` `tmute` `restrict` `dban` `sban` `skick` `dwarn` `setlog` `log` `setwarntime` |
 | 📝 **Content** | 29 | `save` `get` `notes` `filter` `filters` `stop` `setrules` `rules` `setwelcome` `setgoodbye` `blsticker` `cleanservice` `setbio` `info` |
 | 🔒 **Protection** | 23 | `lock` `unlock` `locks` `addblacklist` `blacklists` `setflood` `flood` `captcha` `captchamode` `captchatime` `captchaaction` `antiraid` `raidtime` |
-| ⚙️ **Admin** | 34 | `pin` `unpin` `purge` `del` `disable` `enable` `disabled` `adminlist` `invitelink` `setgtitle` `promote` `demote` `title` `admincache` `permissions` `broadcast` |
-| 🌐 **Federation** | 29 | `newfed` `joinfed` `leavefed` `fedinfo` `fban` `unfban` `fbanlist` `gban` `ungban` `fedpromote` `fedsubs` `subfed` `quietfed` |
-| 🧰 **Extra** | 52 | `report` `reports` `afk` `reactions` `connect` `stats` `about` `commands` `approve` `approved` `digest` `nightmode` `probation` `spamfilter` `spamsamples` `timezone` |
+| ⚙️ **Admin** | 36 | `pin` `unpin` `purge` `del` `disable` `enable` `disabled` `adminlist` `invitelink` `setgtitle` `promote` `demote` `title` `admincache` `permissions` `broadcast` |
+| 🌐 **Federation** | 30 | `newfed` `joinfed` `leavefed` `fedinfo` `fban` `unfban` `fbanlist` `gban` `ungban` `fedpromote` `fedsubs` `subfed` `quietfed` |
+| 🧰 **Extra** | 60 | `report` `reports` `afk` `reactions` `connect` `stats` `about` `commands` `approve` `approved` `digest` `nightmode` `probation` `spamfilter` `spamsamples` `timezone` |
 | 🏠 **Core** | 5 | `start` `ping` `id` `help` `lang` |
 
 **Total: 221 commands.** Run `/help` in the group for the interactive, button-based reference.

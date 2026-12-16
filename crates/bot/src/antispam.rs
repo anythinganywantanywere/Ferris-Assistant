@@ -417,6 +417,20 @@ pub fn make_captcha_png(code: &str) -> Vec<u8> {
     out
 }
 
+/// Periodic cleanup for antispam in-memory maps.
+pub fn cleanup_maps() {
+    let now = Instant::now();
+    if let Ok(mut m) = rate_map().lock() {
+        m.retain(|_, q| {
+            q.back()
+                .is_some_and(|t| now.duration_since(*t) < RATE_WINDOW * 4)
+        });
+    }
+    if let Ok(mut m) = banned_cache().lock() {
+        m.retain(|_, (_, t)| now.duration_since(*t) < DB_CACHE_TTL);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
