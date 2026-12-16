@@ -32,6 +32,8 @@ type FloodMap = HashMap<(i64, i64), VecDeque<Instant>>;
 static FLOOD: LazyLock<Mutex<FloodMap>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 type RaidMap = HashMap<i64, (VecDeque<Instant>, Option<Instant>)>;
 static RAID: LazyLock<Mutex<RaidMap>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static PENDING_ANSWER: LazyLock<Mutex<HashMap<(i64, i64), String>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 static PENDING_CAPTCHA: LazyLock<Mutex<HashMap<(i64, i64), ()>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static SED_RE: LazyLock<Option<regex::Regex>> =
@@ -252,6 +254,37 @@ pub async fn on_text(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
     };
     // ignore bot's own messages / other bots
     if msg.from.as_ref().is_some_and(|u| u.is_bot) {
+        return Ok(());
+    }
+    // typed captcha answer (math / text modes)
+    let pending = PENDING_ANSWER
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&(chat_id, user_id))
+        .cloned();
+    if let Some(expected) = pending {
+        let got = msg.text().unwrap_or("").trim().to_string();
+        if got.eq_ignore_ascii_case(&expected) {
+            let _ = bot
+                .restrict_chat_member(
+                    ChatId(chat_id),
+                    UserId(user_id as u64),
+                    ChatPermissions::all(),
+                )
+                .send()
+                .await;
+            PENDING_ANSWER
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&(chat_id, user_id));
+            PENDING_CAPTCHA
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&(chat_id, user_id));
+            let _ = util::send_t(&bot, &state, &msg, "captcha_ok", &[]).await;
+        } else {
+            let _ = bot.delete_message(msg.chat.id, msg.id).await;
+        }
         return Ok(());
     }
     // messages posted as a channel identity: clean_linked / anti_channel_pin
@@ -663,6 +696,51 @@ pub async fn on_join_captcha(bot: Bot, msg: Message, state: BotState, me: Me) ->
         .unwrap_or_else(|e| e.into_inner())
         .insert((chat_id, uid), ());
     let lang = util::lang_for(&state, &msg).await;
+    let mode = repo::captcha_cfg::get_mode(&state.pool, chat_id)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "math".to_string());
+    let seed = (std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .subsec_nanos() as u64)
+        + uid as u64;
+    if mode == "math" {
+        let a = 2 + (seed % 9);
+        let b = 2 + ((seed / 7) % 9);
+        let answer = (a + b).to_string();
+        PENDING_ANSWER
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert((chat_id, uid), answer);
+        bot.send_message(
+            msg.chat.id,
+            format!(
+                "🔐 Captcha: berapa {} + {}? Balas dengan jawaban angkanya.",
+                a, b
+            ),
+        )
+        .await?;
+        return Ok(());
+    }
+    if mode == "text" {
+        let chars: Vec<char> = "ABCDEFGHJKLMNPQRSTUVWXYZ".chars().collect();
+        let code: String = (0..5)
+            .map(|i| chars[((seed >> (i * 5)) as usize + i * 7) % chars.len()])
+            .collect();
+        PENDING_ANSWER
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert((chat_id, uid), code.clone());
+        bot.send_message(
+            msg.chat.id,
+            format!("🔐 Captcha: ketik kode ini untuk verifikasi: <code>{code}</code>"),
+        )
+        .parse_mode(teloxide::types::ParseMode::Html)
+        .await?;
+        return Ok(());
+    }
     let text = crate::i18n::tf(&lang, "captcha_text", &[&util::esc(&member.first_name)]);
     let kb = InlineKeyboardMarkup::new(vec![vec![InlineKeyboardButton::callback(
         crate::i18n::t(&lang, "captcha_button"),

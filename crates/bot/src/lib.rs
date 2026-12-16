@@ -317,42 +317,53 @@ pub enum Command {
 pub fn schema() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>> {
     let command = Update::filter_message()
         .filter_command::<Command>()
-        .filter_async(|cmd: Command, msg: Message, state: BotState| async move {
-            let name = format!("{cmd:?}").to_lowercase();
-            // light per-user command cooldown (800ms) in groups, owner exempt
-            if msg.chat.id.0 < 0
-                && let Some(u) = msg.from.as_ref().map(|u| u.id.0 as i64)
-                && state.cfg.owner_id != Some(u)
-            {
-                let now = std::time::Instant::now();
-                let mut map = cmd_last_seen().lock().unwrap_or_else(|e| e.into_inner());
-                let key = (msg.chat.id.0, u);
-                if let Some(prev) = map.get(&key)
-                    && now.duration_since(*prev) < std::time::Duration::from_millis(800)
+        .filter_async(
+            |cmd: Command, msg: Message, state: BotState, bot: Bot| async move {
+                let name = format!("{cmd:?}").to_lowercase();
+                // light per-user command cooldown (800ms) in groups, owner exempt
+                if msg.chat.id.0 < 0
+                    && let Some(u) = msg.from.as_ref().map(|u| u.id.0 as i64)
+                    && state.cfg.owner_id != Some(u)
+                {
+                    let now = std::time::Instant::now();
+                    let mut map = cmd_last_seen().lock().unwrap_or_else(|e| e.into_inner());
+                    let key = (msg.chat.id.0, u);
+                    if let Some(prev) = map.get(&key)
+                        && now.duration_since(*prev) < std::time::Duration::from_millis(800)
+                    {
+                        return false;
+                    }
+                    if map.len() > 5000 {
+                        map.clear();
+                    }
+                    map.insert(key, now);
+                }
+                if msg.chat.id.0 < 0
+                    && msg.from.as_ref().is_some_and(|u| u.id.0 == 1087968824)
+                    && !ferris_db::repo::tasks_cfg::anon_get(&state.pool, msg.chat.id.0)
+                        .await
+                        .unwrap_or(false)
                 {
                     return false;
                 }
-                if map.len() > 5000 {
-                    map.clear();
+                inc_command(&name);
+                if msg.chat.id.0 < 0 {
+                    let uid = msg.from.as_ref().map(|u| u.id.0 as i64).unwrap_or(0);
+                    if let Ok(Some(ch)) =
+                        ferris_db::repo::logchannels::get(&state.pool, msg.chat.id.0).await
+                    {
+                        let line = format!("[audit] /{name} by {uid}");
+                        let _ = bot.send_message(teloxide::types::ChatId(ch), line).await;
+                    }
                 }
-                map.insert(key, now);
-            }
-            if msg.chat.id.0 < 0
-                && msg.from.as_ref().is_some_and(|u| u.id.0 == 1087968824)
-                && !ferris_db::repo::tasks_cfg::anon_get(&state.pool, msg.chat.id.0)
+                if msg.chat.is_private() {
+                    return true;
+                }
+                !ferris_db::repo::disable::is_disabled(&state.pool, msg.chat.id.0, &name)
                     .await
                     .unwrap_or(false)
-            {
-                return false;
-            }
-            inc_command(&name);
-            if msg.chat.is_private() {
-                return true;
-            }
-            !ferris_db::repo::disable::is_disabled(&state.pool, msg.chat.id.0, &name)
-                .await
-                .unwrap_or(false)
-        })
+            },
+        )
         // core
         .branch(dptree::case![Command::Start].endpoint(cmd_core::start))
         .branch(dptree::case![Command::Ping].endpoint(cmd_core::ping))
@@ -603,6 +614,10 @@ pub fn schema() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>> {
         .filter(|q: CallbackQuery| q.data.as_deref().is_some_and(|d| d.starts_with("captcha:")))
         .endpoint(cmd_protect::on_captcha_callback);
 
+    let run_cb = Update::filter_callback_query()
+        .filter(|q: CallbackQuery| q.data.as_deref().is_some_and(|d| d.starts_with("run:")))
+        .endpoint(cmd_core::on_run_callback);
+
     let settings_cb = Update::filter_callback_query()
         .filter(|q: CallbackQuery| q.data.as_deref().is_some_and(|d| d.starts_with("setg:")))
         .endpoint(cmd_extra2::on_settings_callback);
@@ -625,6 +640,7 @@ pub fn schema() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>> {
         .branch(callback)
         .branch(help_cb)
         .branch(settings_cb)
+        .branch(run_cb)
 }
 
 #[cfg(test)]

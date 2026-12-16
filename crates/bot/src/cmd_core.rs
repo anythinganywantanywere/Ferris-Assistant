@@ -216,7 +216,7 @@ fn command_view(lang: &str, name: &str) -> Option<(String, InlineKeyboardMarkup)
         module_t = i18n::t(lang, "help_cmd_module"),
         count = cmds.len()
     );
-    let kb = InlineKeyboardMarkup::new(vec![
+    let mut rows = vec![
         vec![
             InlineKeyboardButton::callback(
                 i18n::t(lang, "help_btn_back"),
@@ -228,7 +228,17 @@ fn command_view(lang: &str, name: &str) -> Option<(String, InlineKeyboardMarkup)
             i18n::t(lang, "help_btn_close"),
             "help:close",
         )],
-    ]);
+    ];
+    if !c.usage.contains('<') && !c.usage.contains('[') {
+        rows.insert(
+            0,
+            vec![InlineKeyboardButton::callback(
+                "▶ Run",
+                format!("run:{}", c.name),
+            )],
+        );
+    }
+    let kb = InlineKeyboardMarkup::new(rows);
     Some((text, kb))
 }
 
@@ -383,4 +393,32 @@ pub async fn lang(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
     util::invalidate_lang_cache(user_id);
     util::send_t(&bot, &state, &msg, "lang_set", &[&arg]).await?;
     Ok(())
+}
+
+/// Callback `run:<name>`: run a no-argument info command from the help card.
+pub async fn on_run_callback(bot: Bot, q: CallbackQuery, state: BotState) -> HandlerResult {
+    crate::CALLBACKS_TOTAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let Some(name) = q.data.as_deref().and_then(|d| d.strip_prefix("run:")) else {
+        return Ok(());
+    };
+    let Some(m) = q
+        .message
+        .as_ref()
+        .and_then(|m| m.regular_message())
+        .cloned()
+    else {
+        return Ok(());
+    };
+    let _ = bot.answer_callback_query(q.id.clone()).await;
+    match name {
+        "ping" => ping(bot, m, state).await,
+        "id" => id(bot, m, state).await,
+        "help" => help(bot, m, state).await,
+        "stat" => crate::cmd_extra::stat(bot, m, state).await,
+        "about" => crate::cmd_extra::about(bot, m, state).await,
+        "donate" => crate::cmd_extra::donate(bot, m, state).await,
+        "commands" => crate::cmd_extra::commands(bot, m, state).await,
+        "extend" => crate::cmd_extra::extend(bot, m, state).await,
+        _ => Ok(()),
+    }
 }

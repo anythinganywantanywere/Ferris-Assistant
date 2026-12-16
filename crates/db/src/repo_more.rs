@@ -517,6 +517,15 @@ pub mod captcha_cfg {
         Ok(())
     }
 
+    pub async fn get_mode(pool: &PgPool, chat_id: i64) -> R<Option<String>> {
+        let row: Option<(Option<String>,)> =
+            sqlx::query_as("SELECT captcha_mode FROM captcha_settings WHERE chat_id = $1")
+                .bind(chat_id)
+                .fetch_optional(pool)
+                .await?;
+        Ok(row.and_then(|r| r.0))
+    }
+
     pub async fn set_timeout(pool: &PgPool, chat_id: i64, timeout: i32) -> R<()> {
         sqlx::query(
             "INSERT INTO captcha_settings (chat_id, timeout, created_at, updated_at) \
