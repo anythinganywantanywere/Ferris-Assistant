@@ -252,6 +252,21 @@ pub async fn on_text(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
     if msg.from.as_ref().is_some_and(|u| u.is_bot) {
         return Ok(());
     }
+    // messages posted as a channel identity: clean_linked / anti_channel_pin
+    if let Some(sc) = msg.sender_chat.as_ref()
+        && sc.id != msg.chat.id
+    {
+        let (anti_pin, clean_linked) = repo::features_extra::pin_flags(&state.pool, chat_id)
+            .await
+            .unwrap_or((false, false));
+        if clean_linked {
+            let _ = bot.delete_message(msg.chat.id, msg.id).await;
+            return Ok(());
+        }
+        if anti_pin {
+            let _ = bot.unpin_chat_message(msg.chat.id).message_id(msg.id).await;
+        }
+    }
     // AFK: sender returns
     if let Ok(Some(_reason)) = repo::ferris::afk_get(&state.pool, user_id).await {
         let _ = repo::ferris::afk_clear(&state.pool, user_id).await;
@@ -334,6 +349,7 @@ pub async fn on_text(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
         // antispam: flood rate, spam samples, heuristics and spam db lookups
         let verdict = crate::antispam::check(&state, chat_id, user_id, body).await;
         if verdict.spam {
+            crate::ANTISPAM_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             tracing::info!(
                 chat_id,
                 user_id,
@@ -492,6 +508,20 @@ pub async fn on_text(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
     if acted {
         return Ok(());
     }
+    // deliver pending /tell messages for this sender
+    if let Ok(list) = repo::features_extra::tell_take(&state.pool, chat_id, user_id).await {
+        for (text, from) in list {
+            let line = format!(
+                "{} <a href=\"tg://user?id={from}\">→</a> {}",
+                util::esc(&text),
+                ""
+            );
+            let _ = bot
+                .send_message(msg.chat.id, line)
+                .parse_mode(teloxide::types::ParseMode::Html)
+                .await;
+        }
+    }
     // "@admin" mention behaves like /report when it replies to a message
     if msg.text().is_some_and(|t| t.contains("@admin")) && msg.reply_to_message().is_some() {
         return crate::cmd_misc::report(bot, msg, state).await;
@@ -512,7 +542,27 @@ pub async fn on_join_captcha(bot: Bot, msg: Message, state: BotState, me: Me) ->
         && g.welcome_enabled.unwrap_or(false)
         && let Some(text) = g.welcome_text.filter(|s| !s.trim().is_empty())
     {
-        bot.send_message(msg.chat.id, text).await?;
+        let sent = bot.send_message(msg.chat.id, text).await?;
+        if repo::features_extra::greeting_flag(&state.pool, chat_id, "welcome_clean_old")
+            .await
+            .unwrap_or(false)
+        {
+            if let Ok(Some(old)) =
+                repo::features_extra::greeting_last_msg(&state.pool, chat_id, "welcome").await
+                && old != sent.id.0 as i64
+            {
+                let _ = bot
+                    .delete_message(msg.chat.id, teloxide::types::MessageId(old as i32))
+                    .await;
+            }
+            let _ = repo::features_extra::greeting_set_last_msg(
+                &state.pool,
+                chat_id,
+                "welcome",
+                sent.id.0 as i64,
+            )
+            .await;
+        }
     }
     if !repo::captcha::enabled(&state.pool, chat_id)
         .await
@@ -681,6 +731,24 @@ pub async fn on_sticker(bot: Bot, msg: Message, state: BotState) -> HandlerResul
                 .await;
         }
         _ => {}
+    }
+    Ok(())
+}
+
+/// Auto-approve join requests when the chat enabled `autoapprove`.
+pub async fn on_join_request(
+    bot: Bot,
+    req: teloxide::types::ChatJoinRequest,
+    state: BotState,
+) -> HandlerResult {
+    let chat_id = req.chat.id.0;
+    if repo::features_extra::greeting_flag(&state.pool, chat_id, "auto_approve")
+        .await
+        .unwrap_or(false)
+    {
+        let _ = bot
+            .approve_chat_join_request(req.chat.id, req.from.id)
+            .await;
     }
     Ok(())
 }

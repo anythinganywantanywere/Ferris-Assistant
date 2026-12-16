@@ -68,3 +68,5 @@ unapproveall_ok = {$a0} user disetujui dihapus.
 spamsamples_count = Sampel spam: {$a0}
 forgetspam_ok = {$a0} sampel spam dihapus.
 spamsample_added = Disimpan sebagai sampel spam dan pesannya dihapus.
+tell_usage = Pemakaian: /tell <user_id|@username> <pesan> (atau reply pesan)
+tell_ok = Pesan disimpan untuk {$a0}.

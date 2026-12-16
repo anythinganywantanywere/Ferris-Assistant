@@ -1567,3 +1567,128 @@ pub mod antispam_cfg {
         Ok(row.0)
     }
 }
+
+pub mod features_extra {
+    use super::*;
+
+    pub async fn warns_expiry(pool: &PgPool, chat_id: i64) -> R<i64> {
+        let row: Option<(Option<i32>,)> =
+            sqlx::query_as("SELECT warn_expiry FROM warns_settings WHERE chat_id = $1")
+                .bind(chat_id)
+                .fetch_optional(pool)
+                .await?;
+        Ok(row.and_then(|r| r.0).unwrap_or(0) as i64)
+    }
+
+    pub async fn warns_prune(
+        pool: &PgPool,
+        chat_id: i64,
+        user_id: i64,
+        expiry_secs: i64,
+    ) -> R<u64> {
+        if expiry_secs <= 0 {
+            return Ok(0);
+        }
+        let res = sqlx::query(
+            "DELETE FROM warns_users WHERE chat_id = $1 AND user_id = $2 \
+             AND updated_at < now() - make_interval(secs => $3)",
+        )
+        .bind(chat_id)
+        .bind(user_id)
+        .bind(expiry_secs as f64)
+        .execute(pool)
+        .await?;
+        Ok(res.rows_affected())
+    }
+
+    pub async fn greeting_flag(pool: &PgPool, chat_id: i64, col: &str) -> R<bool> {
+        let sql = match col {
+            "auto_approve" => {
+                "SELECT COALESCE(auto_approve,false) FROM greetings WHERE chat_id = $1"
+            }
+            "welcome_clean_old" => {
+                "SELECT COALESCE(welcome_clean_old,false) FROM greetings WHERE chat_id = $1"
+            }
+            _ => "SELECT COALESCE(goodbye_clean_old,false) FROM greetings WHERE chat_id = $1",
+        };
+        let row: Option<(bool,)> = sqlx::query_as(sql)
+            .bind(chat_id)
+            .fetch_optional(pool)
+            .await?;
+        Ok(row.map(|r| r.0).unwrap_or(false))
+    }
+
+    pub async fn greeting_last_msg(pool: &PgPool, chat_id: i64, kind: &str) -> R<Option<i64>> {
+        let sql = if kind == "welcome" {
+            "SELECT welcome_last_msg_id FROM greetings WHERE chat_id = $1"
+        } else {
+            "SELECT goodbye_last_msg_id FROM greetings WHERE chat_id = $1"
+        };
+        let row: Option<(Option<i64>,)> = sqlx::query_as(sql)
+            .bind(chat_id)
+            .fetch_optional(pool)
+            .await?;
+        Ok(row.and_then(|r| r.0))
+    }
+
+    pub async fn greeting_set_last_msg(pool: &PgPool, chat_id: i64, kind: &str, mid: i64) -> R<()> {
+        let sql = if kind == "welcome" {
+            "INSERT INTO greetings (chat_id, welcome_last_msg_id, created_at, updated_at) \
+             VALUES ($1, $2, now(), now()) \
+             ON CONFLICT (chat_id) DO UPDATE SET welcome_last_msg_id = EXCLUDED.welcome_last_msg_id"
+        } else {
+            "INSERT INTO greetings (chat_id, goodbye_last_msg_id, created_at, updated_at) \
+             VALUES ($1, $2, now(), now()) \
+             ON CONFLICT (chat_id) DO UPDATE SET goodbye_last_msg_id = EXCLUDED.goodbye_last_msg_id"
+        };
+        sqlx::query(sql)
+            .bind(chat_id)
+            .bind(mid)
+            .execute(pool)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn pin_flags(pool: &PgPool, chat_id: i64) -> R<(bool, bool)> {
+        let row: Option<(Option<bool>, Option<bool>)> = sqlx::query_as(
+            "SELECT anti_channel_pin, clean_linked FROM pins WHERE chat_id = $1 AND msg_id = 0 LIMIT 1",
+        )
+        .bind(chat_id)
+        .fetch_optional(pool)
+        .await?;
+        Ok(match row {
+            Some((a, c)) => (a.unwrap_or(false), c.unwrap_or(false)),
+            None => (false, false),
+        })
+    }
+
+    pub async fn tell_add(
+        pool: &PgPool,
+        chat_id: i64,
+        from_id: i64,
+        to_user_id: i64,
+        text: &str,
+    ) -> R<()> {
+        sqlx::query(
+            "INSERT INTO tells (chat_id, from_id, to_user_id, text) VALUES ($1, $2, $3, $4)",
+        )
+        .bind(chat_id)
+        .bind(from_id)
+        .bind(to_user_id)
+        .bind(text)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn tell_take(pool: &PgPool, chat_id: i64, to_user_id: i64) -> R<Vec<(String, i64)>> {
+        let rows: Vec<(String, i64)> = sqlx::query_as(
+            "DELETE FROM tells WHERE chat_id = $1 AND to_user_id = $2 RETURNING text, from_id",
+        )
+        .bind(chat_id)
+        .bind(to_user_id)
+        .fetch_all(pool)
+        .await?;
+        Ok(rows)
+    }
+}

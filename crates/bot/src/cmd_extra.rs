@@ -335,3 +335,28 @@ pub async fn reconnect(bot: Bot, msg: Message, state: BotState) -> HandlerResult
 pub async fn stat(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
     crate::cmd_ferris::stats(bot, msg, state).await
 }
+
+/// /tell <user_id|@username|reply> <message> — delivered when the target next speaks.
+pub async fn tell(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
+    let args = util::args_of(&msg);
+    let (uid, name, text) = if let Some(rep) = msg.reply_to_message().and_then(|r| r.from.as_ref())
+    {
+        (rep.id.0 as i64, rep.first_name.clone(), args.clone())
+    } else {
+        let mut parts = args.splitn(2, char::is_whitespace);
+        let first = parts.next().unwrap_or("").to_string();
+        let rest = parts.next().unwrap_or("").trim().to_string();
+        match util::resolve_target(&state, &msg, &first).await {
+            Some((u, n)) => (u, n, rest),
+            None => (0, String::new(), String::new()),
+        }
+    };
+    if uid == 0 || text.trim().is_empty() {
+        util::send_t(&bot, &state, &msg, "tell_usage", &[]).await?;
+        return Ok(());
+    }
+    let from_id = msg.from.as_ref().map(|u| u.id.0 as i64).unwrap_or(0);
+    repo::features_extra::tell_add(&state.pool, msg.chat.id.0, from_id, uid, &text).await?;
+    util::send_t(&bot, &state, &msg, "tell_ok", &[&name]).await?;
+    Ok(())
+}

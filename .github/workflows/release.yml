@@ -1,0 +1,29 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p ferris-app
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp target/release/ferris-app dist/ferris-app
+          tar -C dist -czf ferris-app-linux-x64.tar.gz ferris-app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ferris-app-linux-x64
+          path: ferris-app-linux-x64.tar.gz
+      - name: Create release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ferris-app-linux-x64.tar.gz

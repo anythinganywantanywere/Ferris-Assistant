@@ -191,6 +191,10 @@ pub async fn warn(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerRes
     let admin_id = msg.from.as_ref().map(|u| u.id.0 as i64).unwrap_or(0);
     let chat_id = msg.chat.id.0;
     let _ = repo::users::upsert(&state.pool, uid, None, Some(&name)).await;
+    let expiry = repo::features_extra::warns_expiry(&state.pool, chat_id)
+        .await
+        .unwrap_or(0);
+    let _ = repo::features_extra::warns_prune(&state.pool, chat_id, uid, expiry).await;
     let count = repo::warns::add(
         &state.pool,
         chat_id,
@@ -252,6 +256,10 @@ pub async fn warns(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
         .or_else(|| msg.from.as_ref().map(|u| u.id.0 as i64))
         .unwrap_or(0);
     let name = target.map(|t| t.1).unwrap_or_else(|| "You".to_string());
+    let expiry = repo::features_extra::warns_expiry(&state.pool, chat_id)
+        .await
+        .unwrap_or(0);
+    let _ = repo::features_extra::warns_prune(&state.pool, chat_id, uid, expiry).await;
     let row = repo::warns::get_user(&state.pool, chat_id, uid).await?;
     match row {
         None => util::send_t(&bot, &state, &msg, "no_warns", &[&name]).await?,

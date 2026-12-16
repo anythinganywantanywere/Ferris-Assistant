@@ -32,6 +32,7 @@ pub static MESSAGES_TOTAL: std::sync::atomic::AtomicU64 = std::sync::atomic::Ato
 pub static CALLBACKS_TOTAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub static FLOOD_TRIGGERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub static GBAN_ENFORCEMENTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static ANTISPAM_HITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn command_counts_map() -> &'static std::sync::Mutex<std::collections::HashMap<String, u64>> {
     static MAP: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, u64>>> =
@@ -228,6 +229,7 @@ pub enum Command {
     Captchapending,
     Reconnect,
     Stat,
+    Tell,
     PrivateRules,
     RulesBtn,
     ResetRulesButton,
@@ -466,6 +468,7 @@ pub fn schema() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>> {
         .branch(dptree::case![Command::Captchapending].endpoint(cmd_extra::captchapending))
         .branch(dptree::case![Command::Reconnect].endpoint(cmd_extra::reconnect))
         .branch(dptree::case![Command::Stat].endpoint(cmd_extra::stat))
+        .branch(dptree::case![Command::Tell].endpoint(cmd_extra::tell))
         .branch(dptree::case![Command::PrivateRules].endpoint(cmd_extra2::privaterules))
         .branch(dptree::case![Command::RulesBtn].endpoint(cmd_extra2::rulesbtn))
         .branch(dptree::case![Command::ResetRulesButton].endpoint(cmd_extra2::resetrulesbutton))
@@ -524,6 +527,8 @@ pub fn schema() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>> {
         .branch(dptree::case![Command::UnFBan].endpoint(cmd_fed::unfban))
         .branch(dptree::case![Command::FbanList].endpoint(cmd_fed::fbanlist));
 
+    let join_req = Update::filter_chat_join_request().endpoint(cmd_protect::on_join_request);
+
     let join = Update::filter_message()
         .filter(|msg: Message| msg.new_chat_members().is_some_and(|v| !v.is_empty()))
         .endpoint(cmd_protect::on_join_captcha);
@@ -554,6 +559,7 @@ pub fn schema() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>> {
 
     dptree::entry()
         .branch(command)
+        .branch(join_req)
         .branch(join)
         .branch(leave)
         .branch(sticker)
@@ -619,7 +625,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(total, names.len());
-        assert_eq!(total, 210);
+        assert_eq!(total, 211);
         for c in help_catalog::CATALOG {
             assert!(!c.desc.is_empty(), "{} needs a description", c.name);
             assert!(!c.usage.is_empty(), "{} needs a usage", c.name);

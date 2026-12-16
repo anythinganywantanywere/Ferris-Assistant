@@ -1152,6 +1152,13 @@ pub static CATALOG: &[CmdInfo] = &[
         example: "/ephemeral",
     },
     CmdInfo {
+        name: "tell",
+        module: "extra",
+        desc: "Leaves a message for a member, delivered the next time they speak in this chat.",
+        usage: "/tell <user_id|@username> <message>",
+        example: "/tell 123456789 ping me later",
+    },
+    CmdInfo {
         name: "timezone",
         module: "extra",
         desc: "Sets or shows the chat timezone.",

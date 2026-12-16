@@ -153,7 +153,15 @@ async fn cached_lookup(user_id: i64, source: &'static str) -> bool {
         return *v;
     }
     let url = match source {
-        "cas" => format!("https://api.cas.chat/check?user_id={user_id}"),
+        "cas" => {
+            let mut url = format!("https://api.cas.chat/check?user_id={user_id}");
+            if let Ok(key) = std::env::var("SPAMDB_CAS_KEY")
+                && !key.trim().is_empty()
+            {
+                url.push_str(&format!("&key={}", key.trim()));
+            }
+            url
+        }
         _ => format!("https://api.lols.bot/account?id={user_id}"),
     };
     let banned = match fetch_json(&url).await {

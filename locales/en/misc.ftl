@@ -68,3 +68,5 @@ unapproveall_ok = Removed {$a0} approved users.
 spamsamples_count = Spam samples: {$a0}
 forgetspam_ok = Removed {$a0} spam samples.
 spamsample_added = Saved as a spam sample and deleted the message.
+tell_usage = Usage: /tell <user_id|@username> <message> (or reply to a message)
+tell_ok = Message saved for {$a0}.

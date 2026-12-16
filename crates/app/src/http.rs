@@ -72,6 +72,7 @@ async fn metrics(State(st): State<HttpState>) -> String {
         callbacks: ferris_bot::CALLBACKS_TOTAL.load(Ordering::Relaxed),
         flood: ferris_bot::FLOOD_TRIGGERS.load(Ordering::Relaxed),
         gban: ferris_bot::GBAN_ENFORCEMENTS.load(Ordering::Relaxed),
+        antispam: ferris_bot::ANTISPAM_HITS.load(Ordering::Relaxed),
         chats,
         users,
     })
@@ -84,6 +85,7 @@ pub struct RenderInput<'a> {
     pub callbacks: u64,
     pub flood: u64,
     pub gban: u64,
+    pub antispam: u64,
     pub chats: i64,
     pub users: i64,
 }
@@ -119,6 +121,10 @@ pub fn render_metrics(i: RenderInput<'_>) -> String {
     out.push_str(&format!(
         "# HELP ferris_gban_enforcements_total Global ban enforcements\n# TYPE ferris_gban_enforcements_total counter\nferris_gban_enforcements_total {}\n",
         i.gban
+    ));
+    out.push_str(&format!(
+        "# HELP ferris_antispam_hits_total Antispam hits\n# TYPE ferris_antispam_hits_total counter\nferris_antispam_hits_total {}\n",
+        i.antispam
     ));
     out.push_str(&format!(
         "# HELP ferris_chats_active Known chats\n# TYPE ferris_chats_active gauge\nferris_chats_active {}\n",
@@ -159,6 +165,7 @@ mod tests {
             callbacks: 2,
             flood: 1,
             gban: 1,
+            antispam: 4,
             chats: 5,
             users: 9,
         });
@@ -168,6 +175,7 @@ mod tests {
         assert!(out.contains("ferris_callbacks_total 2"));
         assert!(out.contains("ferris_flood_triggers_total 1"));
         assert!(out.contains("ferris_gban_enforcements_total 1"));
+        assert!(out.contains("ferris_antispam_hits_total 4"));
         assert!(out.contains("ferris_chats_active 5"));
         assert!(!out.contains("stage="));
     }
