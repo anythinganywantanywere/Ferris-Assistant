@@ -1794,6 +1794,47 @@ pub mod tasks_cfg {
         Ok(())
     }
 
+    pub async fn anon_toggle(pool: &PgPool, chat_id: i64) -> R<bool> {
+        let row: Option<(Option<bool>,)> = sqlx::query_as(
+            "UPDATE admin SET anon_admin = NOT COALESCE(anon_admin,false), updated_at = now() WHERE chat_id = $1 RETURNING anon_admin",
+        )
+        .bind(chat_id)
+        .fetch_optional(pool)
+        .await?;
+        if let Some((v,)) = row {
+            return Ok(v.unwrap_or(false));
+        }
+        sqlx::query(
+            "INSERT INTO admin (chat_id, anon_admin, created_at, updated_at) VALUES ($1, true, now(), now())",
+        )
+        .bind(chat_id)
+        .execute(pool)
+        .await?;
+        Ok(true)
+    }
+
+    pub async fn anon_get(pool: &PgPool, chat_id: i64) -> R<bool> {
+        let row: Option<(Option<bool>,)> =
+            sqlx::query_as("SELECT anon_admin FROM admin WHERE chat_id = $1")
+                .bind(chat_id)
+                .fetch_optional(pool)
+                .await?;
+        Ok(row.and_then(|r| r.0).unwrap_or(false))
+    }
+
+    pub async fn import_fbans(pool: &PgPool, dst: &str, src: &str) -> R<u64> {
+        let res = sqlx::query(
+            "INSERT INTO federation_bans (fed_id, user_id, reason, banned_by, created_at, updated_at) \
+             SELECT $1, user_id, reason, banned_by, now(), now() FROM federation_bans WHERE fed_id = $2 \
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(dst)
+        .bind(src)
+        .execute(pool)
+        .await?;
+        Ok(res.rows_affected())
+    }
+
     pub async fn zombies(pool: &PgPool, _chat_id: i64) -> R<Vec<(i64, Option<String>)>> {
         let rows: Vec<(i64, Option<String>)> = sqlx::query_as(
             "SELECT user_id, name FROM users WHERE last_activity IS NULL OR last_activity < now() - interval '30 days' ORDER BY last_activity NULLS FIRST LIMIT 20",

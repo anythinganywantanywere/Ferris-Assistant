@@ -246,6 +246,8 @@ pub enum Command {
     Tr,
     Zombies,
     Runs,
+    Anonadmin,
+    Importfbans,
     PrivateRules,
     RulesBtn,
     ResetRulesButton,
@@ -334,6 +336,14 @@ pub fn schema() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>> {
                     map.clear();
                 }
                 map.insert(key, now);
+            }
+            if msg.chat.id.0 < 0
+                && msg.from.as_ref().is_some_and(|u| u.id.0 == 1087968824)
+                && !ferris_db::repo::tasks_cfg::anon_get(&state.pool, msg.chat.id.0)
+                    .await
+                    .unwrap_or(false)
+            {
+                return false;
             }
             inc_command(&name);
             if msg.chat.is_private() {
@@ -511,6 +521,8 @@ pub fn schema() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>> {
         .branch(dptree::case![Command::Tr].endpoint(cmd_extra::tr))
         .branch(dptree::case![Command::Zombies].endpoint(cmd_extra::zombies))
         .branch(dptree::case![Command::Runs].endpoint(cmd_extra::runs))
+        .branch(dptree::case![Command::Anonadmin].endpoint(cmd_extra2::anonadmin))
+        .branch(dptree::case![Command::Importfbans].endpoint(cmd_extra2::importfbans))
         .branch(dptree::case![Command::PrivateRules].endpoint(cmd_extra2::privaterules))
         .branch(dptree::case![Command::RulesBtn].endpoint(cmd_extra2::rulesbtn))
         .branch(dptree::case![Command::ResetRulesButton].endpoint(cmd_extra2::resetrulesbutton))
@@ -674,7 +686,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(total, names.len());
-        assert_eq!(total, 219);
+        assert_eq!(total, 221);
         for c in help_catalog::CATALOG {
             assert!(!c.desc.is_empty(), "{} needs a description", c.name);
             assert!(!c.usage.is_empty(), "{} needs a usage", c.name);

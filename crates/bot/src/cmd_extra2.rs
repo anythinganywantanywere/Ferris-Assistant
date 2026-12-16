@@ -661,3 +661,43 @@ pub async fn reset(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerRe
     util::send_t(&bot, &state, &msg, "reset_ok", &[]).await?;
     Ok(())
 }
+
+/// /anonadmin — toggle command handling for anonymous group admins.
+pub async fn anonadmin(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerResult {
+    if !util::admin_guard(&bot, &state, &msg, &me, false).await {
+        return Ok(());
+    }
+    let v = repo::tasks_cfg::anon_toggle(&state.pool, msg.chat.id.0).await?;
+    toggle_reply(&bot, &state, &msg, "anonadmin", v).await?;
+    Ok(())
+}
+
+/// /importfbans <source_fed> — copy federation bans into this chat's federation.
+pub async fn importfbans(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerResult {
+    if !util::admin_guard(&bot, &state, &msg, &me, false).await {
+        return Ok(());
+    }
+    let Some(dst) = repo::federations::chat_fed(&state.pool, msg.chat.id.0).await? else {
+        util::send_t(&bot, &state, &msg, "fed_none_here", &[]).await?;
+        return Ok(());
+    };
+    let src = util::args_of(&msg).trim().to_string();
+    if src.is_empty() {
+        util::send_t(&bot, &state, &msg, "importfbans_usage", &[]).await?;
+        return Ok(());
+    }
+    if repo::federations::get(&state.pool, &src).await?.is_none() {
+        util::send_t(&bot, &state, &msg, "fed_not_found", &[&util::esc(&src)]).await?;
+        return Ok(());
+    }
+    let n = repo::tasks_cfg::import_fbans(&state.pool, &dst, &src).await?;
+    util::send_t(
+        &bot,
+        &state,
+        &msg,
+        "importfbans_ok",
+        &[&n.to_string(), &util::esc(&dst)],
+    )
+    .await?;
+    Ok(())
+}

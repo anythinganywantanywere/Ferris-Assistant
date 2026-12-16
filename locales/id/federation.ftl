@@ -41,3 +41,5 @@ fedlog_set = Log chat federasi: {$a0}
 fedlog_usage = Pemakaian: /setfedlog &lt;chat_id&gt;
 fedlog_unset = Log chat federasi dihapus.
 gban_enforced = {$a0} is globally banned: {$a1}
+importfbans_usage = Pemakaian: /importfbans <source_fed_id>
+importfbans_ok = {$a0} ban diimpor ke {$a1}.

@@ -1215,6 +1215,20 @@ pub static CATALOG: &[CmdInfo] = &[
         example: "/runs",
     },
     CmdInfo {
+        name: "anonadmin",
+        module: "admin",
+        desc: "Toggles whether anonymous group admins can run bot commands here.",
+        usage: "/anonadmin",
+        example: "/anonadmin",
+    },
+    CmdInfo {
+        name: "importfbans",
+        module: "federation",
+        desc: "Copies the ban list of another federation into this chat's federation.",
+        usage: "/importfbans <source_fed_id>",
+        example: "/importfbans testfed4",
+    },
+    CmdInfo {
         name: "timezone",
         module: "extra",
         desc: "Sets or shows the chat timezone.",
