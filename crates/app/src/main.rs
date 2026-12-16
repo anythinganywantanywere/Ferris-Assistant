@@ -99,6 +99,13 @@ async fn main() -> anyhow::Result<()> {
                 .await
                 .context("Telegram setWebhook failed")?;
         let app = router.merge(http::router(http_state));
+        let app = if std::env::var("WEBHOOK_ALLOW_TELEGRAM")
+            .is_ok_and(|v| matches!(v.as_str(), "1" | "true" | "TRUE"))
+        {
+            app.layer(axum::middleware::from_fn(http::telegram_guard))
+        } else {
+            app
+        };
         tokio::spawn(async move {
             match tokio::net::TcpListener::bind(addr).await {
                 Ok(tcp) => {
