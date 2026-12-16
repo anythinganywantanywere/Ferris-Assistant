@@ -301,8 +301,35 @@ pub async fn on_text(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
     let mut acted = false;
 
     if !is_admin {
-        // antispam: flood rate, spam samples, heuristics and spam db lookups
         let body = msg.text().or_else(|| msg.caption()).unwrap_or("");
+        // global ban enforcement
+        if let Ok(Some(reason)) = repo::ferris::gban_reason(&state.pool, user_id).await {
+            let _ = bot.delete_message(msg.chat.id, msg.id).await;
+            let _ = bot
+                .ban_chat_member(ChatId(chat_id), UserId(user_id as u64))
+                .send()
+                .await;
+            let name = msg
+                .from
+                .as_ref()
+                .map(|u| u.first_name.clone())
+                .unwrap_or_default();
+            let _ = util::send_t(
+                &bot,
+                &state,
+                &msg,
+                "gban_enforced",
+                &[&util::esc(&name), &util::esc(&reason)],
+            )
+            .await;
+            return Ok(());
+        }
+        // "brb" shortcut marks the sender as AFK
+        if body.to_lowercase().split_whitespace().any(|w| w == "brb") {
+            let _ = repo::ferris::afk_set(&state.pool, user_id, chat_id, "brb").await;
+            let _ = util::send_t(&bot, &state, &msg, "afk_set", &["brb"]).await;
+        }
+        // antispam: flood rate, spam samples, heuristics and spam db lookups
         let verdict = crate::antispam::check(&state, chat_id, user_id, body).await;
         if verdict.spam {
             tracing::info!(
@@ -461,6 +488,10 @@ pub async fn on_text(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
 
     if acted {
         return Ok(());
+    }
+    // "@admin" mention behaves like /report when it replies to a message
+    if msg.text().is_some_and(|t| t.contains("@admin")) && msg.reply_to_message().is_some() {
+        return crate::cmd_misc::report(bot, msg, state).await;
     }
     apply_reactions(&bot, &msg, &state, chat_id).await;
     crate::cmd_content::on_text(bot, msg, state).await

@@ -109,6 +109,7 @@ pub enum Command {
     Captcha,
     CaptchaMode,
     CaptchaTime,
+    #[command(alias = "captchaattempts")]
     CaptchaMaxAttempts,
     CaptchaAction,
     // misc (M8 subset)
@@ -567,6 +568,14 @@ mod tests {
         assert!(matches!(
             Command::parse("/clearrules", "ferrisassistant_bot"),
             Ok(Command::ResetRules)
+        ));
+    }
+
+    #[test]
+    fn captcha_attempts_alias_resolves() {
+        assert!(matches!(
+            Command::parse("/captchaattempts", "ferrisassistant_bot"),
+            Ok(Command::CaptchaMaxAttempts)
         ));
     }
 

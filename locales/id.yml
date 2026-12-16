@@ -281,3 +281,4 @@ help_tip_none: "Tidak butuh argumen — cukup ketik commandnya."
 help_btn_menu: "🏠 Menu"
 
 spamsample_added: "Disimpan sebagai sampel spam dan pesannya dihapus."
+gban_enforced: "{0} is globally banned: {1}"

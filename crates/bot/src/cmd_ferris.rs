@@ -1015,7 +1015,10 @@ pub async fn settings(bot: Bot, msg: Message, state: BotState) -> HandlerResult 
     Ok(())
 }
 
-pub async fn export(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
+pub async fn export(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerResult {
+    if !util::admin_guard(&bot, &state, &msg, &me, false).await {
+        return Ok(());
+    }
     let cid = msg.chat.id.0;
     let notes = repo::notes::list(&state.pool, cid)
         .await?

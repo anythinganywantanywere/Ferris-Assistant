@@ -281,3 +281,4 @@ help_tip_none: "No arguments needed — just run the command."
 help_btn_menu: "🏠 Menu"
 
 spamsample_added: "Saved as a spam sample and deleted the message."
+gban_enforced: "{0} is globally banned: {1}"

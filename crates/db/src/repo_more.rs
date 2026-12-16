@@ -591,6 +591,15 @@ pub mod ferris {
         Ok(res.rows_affected() > 0)
     }
 
+    pub async fn gban_reason(pool: &PgPool, user_id: i64) -> R<Option<String>> {
+        let row: Option<(Option<String>,)> =
+            sqlx::query_as("SELECT reason FROM gbans WHERE user_id = $1")
+                .bind(user_id)
+                .fetch_optional(pool)
+                .await?;
+        Ok(row.map(|r| r.0.unwrap_or_else(|| "no reason".to_string())))
+    }
+
     pub async fn gban_list(pool: &PgPool) -> R<Vec<(i64, String, String)>> {
         let rows: Vec<(i64, Option<String>, Option<String>)> = sqlx::query_as(
             "SELECT user_id, reason, banned_by::text FROM gbans ORDER BY created_at DESC",
