@@ -34,6 +34,14 @@ pub static FLOOD_TRIGGERS: std::sync::atomic::AtomicU64 = std::sync::atomic::Ato
 pub static GBAN_ENFORCEMENTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub static ANTISPAM_HITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+fn cmd_last_seen()
+-> &'static std::sync::Mutex<std::collections::HashMap<(i64, i64), std::time::Instant>> {
+    static MAP: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<(i64, i64), std::time::Instant>>,
+    > = std::sync::OnceLock::new();
+    MAP.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
 fn command_counts_map() -> &'static std::sync::Mutex<std::collections::HashMap<String, u64>> {
     static MAP: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, u64>>> =
         std::sync::OnceLock::new();
@@ -237,6 +245,7 @@ pub enum Command {
     Wiki,
     Tr,
     Zombies,
+    Runs,
     PrivateRules,
     RulesBtn,
     ResetRulesButton,
@@ -308,6 +317,24 @@ pub fn schema() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>> {
         .filter_command::<Command>()
         .filter_async(|cmd: Command, msg: Message, state: BotState| async move {
             let name = format!("{cmd:?}").to_lowercase();
+            // light per-user command cooldown (800ms) in groups, owner exempt
+            if msg.chat.id.0 < 0
+                && let Some(u) = msg.from.as_ref().map(|u| u.id.0 as i64)
+                && state.cfg.owner_id != Some(u)
+            {
+                let now = std::time::Instant::now();
+                let mut map = cmd_last_seen().lock().unwrap_or_else(|e| e.into_inner());
+                let key = (msg.chat.id.0, u);
+                if let Some(prev) = map.get(&key)
+                    && now.duration_since(*prev) < std::time::Duration::from_millis(800)
+                {
+                    return false;
+                }
+                if map.len() > 5000 {
+                    map.clear();
+                }
+                map.insert(key, now);
+            }
             inc_command(&name);
             if msg.chat.is_private() {
                 return true;
@@ -483,6 +510,7 @@ pub fn schema() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>> {
         .branch(dptree::case![Command::Wiki].endpoint(cmd_extra::wiki))
         .branch(dptree::case![Command::Tr].endpoint(cmd_extra::tr))
         .branch(dptree::case![Command::Zombies].endpoint(cmd_extra::zombies))
+        .branch(dptree::case![Command::Runs].endpoint(cmd_extra::runs))
         .branch(dptree::case![Command::PrivateRules].endpoint(cmd_extra2::privaterules))
         .branch(dptree::case![Command::RulesBtn].endpoint(cmd_extra2::rulesbtn))
         .branch(dptree::case![Command::ResetRulesButton].endpoint(cmd_extra2::resetrulesbutton))
@@ -646,7 +674,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(total, names.len());
-        assert_eq!(total, 218);
+        assert_eq!(total, 219);
         for c in help_catalog::CATALOG {
             assert!(!c.desc.is_empty(), "{} needs a description", c.name);
             assert!(!c.usage.is_empty(), "{} needs a usage", c.name);

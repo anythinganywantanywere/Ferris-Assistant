@@ -1208,6 +1208,13 @@ pub static CATALOG: &[CmdInfo] = &[
         example: "/zombies",
     },
     CmdInfo {
+        name: "runs",
+        module: "extra",
+        desc: "Shows the bot overview — alias of /stat.",
+        usage: "/runs",
+        example: "/runs",
+    },
+    CmdInfo {
         name: "timezone",
         module: "extra",
         desc: "Sets or shows the chat timezone.",

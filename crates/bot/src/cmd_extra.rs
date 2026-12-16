@@ -564,3 +564,8 @@ pub async fn zombies(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
         .await?;
     Ok(())
 }
+
+/// /runs — alias of /stat (process/bot overview).
+pub async fn runs(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
+    stat(bot, msg, state).await
+}
