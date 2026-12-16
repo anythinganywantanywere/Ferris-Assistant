@@ -683,8 +683,23 @@ pub async fn info(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
 async fn stats_text(state: &BotState, msg: &Message) -> Result<String, ferris_db::DbError> {
     let users = repo::ferris::user_count(&state.pool).await?;
     let chats = repo::ferris::chat_count(&state.pool).await?;
-    let _ = msg;
-    Ok(format!("users: {users}\nchats: {chats}"))
+    let today: (i64, i64, i64) = sqlx::query_as(
+        "SELECT COALESCE(SUM(messages),0), COALESCE(SUM(joins),0), COALESCE(SUM(leaves),0) FROM chat_daily_stats WHERE chat_id = $1 AND day = to_char(CURRENT_DATE,'YYYY-MM-DD')",
+    )
+    .bind(msg.chat.id.0)
+    .fetch_one(&state.pool)
+    .await
+    .unwrap_or((0, 0, 0));
+    let total: (i64,) =
+        sqlx::query_as("SELECT COALESCE(SUM(messages),0) FROM chat_daily_stats WHERE chat_id = $1")
+            .bind(msg.chat.id.0)
+            .fetch_one(&state.pool)
+            .await
+            .unwrap_or((0,));
+    Ok(format!(
+        "users: {users}\nchats: {chats}\nmessages today: {}\njoins/leaves today: {}/{}\nmessages total: {}",
+        today.0, today.1, today.2, total.0
+    ))
 }
 
 pub async fn stats(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
