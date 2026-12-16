@@ -13,9 +13,21 @@ pub fn spawn(bot: Bot, pool: PgPool) {
         loop {
             tick.tick().await;
             ferris_bot::cleanup_caches();
-            night_mode(&pool).await;
-            digest(&bot, &pool).await;
-            recurring(&bot, &pool).await;
+            if let Ok(mut conn) = pool.acquire().await {
+                let got: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock(99001122)")
+                    .fetch_one(&mut *conn)
+                    .await
+                    .unwrap_or(false);
+                if got {
+                    night_mode(&pool).await;
+                    digest(&bot, &pool).await;
+                    recurring(&bot, &pool).await;
+                    let _: Result<bool, _> =
+                        sqlx::query_scalar("SELECT pg_advisory_unlock(99001122)")
+                            .fetch_one(&mut *conn)
+                            .await;
+                }
+            }
         }
     });
 }

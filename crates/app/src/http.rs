@@ -54,7 +54,23 @@ async fn ready(State(st): State<HttpState>) -> (StatusCode, Json<serde_json::Val
     )
 }
 
-async fn metrics(State(st): State<HttpState>) -> String {
+async fn metrics(
+    State(st): State<HttpState>,
+    headers: axum::http::HeaderMap,
+) -> Result<String, StatusCode> {
+    if let Some(tok) = std::env::var("METRICS_TOKEN")
+        .ok()
+        .filter(|t| !t.is_empty())
+    {
+        let provided = headers
+            .get("authorization")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "))
+            .unwrap_or("");
+        if provided != tok {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+    }
     let chats: i64 = sqlx::query_as::<_, (i64,)>("SELECT count(*) FROM chats")
         .fetch_one(&st.pool)
         .await
@@ -65,7 +81,7 @@ async fn metrics(State(st): State<HttpState>) -> String {
         .await
         .map(|r| r.0)
         .unwrap_or(0);
-    render_metrics(RenderInput {
+    Ok(render_metrics(RenderInput {
         version: env!("CARGO_PKG_VERSION"),
         by_name: &ferris_bot::command_counts(),
         messages: ferris_bot::MESSAGES_TOTAL.load(Ordering::Relaxed),
@@ -75,7 +91,7 @@ async fn metrics(State(st): State<HttpState>) -> String {
         antispam: ferris_bot::ANTISPAM_HITS.load(Ordering::Relaxed),
         chats,
         users,
-    })
+    }))
 }
 
 pub struct RenderInput<'a> {
