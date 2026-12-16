@@ -153,12 +153,21 @@ pub fn spawn(port: u16, state: HttpState) {
 
 /// True for Telegram's published address ranges (149.154.160.0/20, 91.108.4.0/22, IPv6).
 pub fn ip_allowed(ip: &str) -> bool {
-    ["149.154.", "91.108.", "2001:67c:4e8:"]
-        .iter()
-        .any(|p| ip.starts_with(p))
+    if ip.starts_with("2001:67c:4e8:") {
+        return true;
+    }
+    let o: Vec<u8> = ip.split('.').filter_map(|x| x.parse().ok()).collect();
+    if o.len() != 4 {
+        return false;
+    }
+    let (a, b, c) = (o[0], o[1], o[2]);
+    (a == 149 && b == 154 && (160..=175).contains(&c))
+        || (a == 91
+            && b == 108
+            && ((4..=7).contains(&c) || (8..=11).contains(&c) || (56..=59).contains(&c)))
 }
 
-/// Middleware: accept webhook POSTs only from Telegram's address ranges.
+/// Middleware: accept webhook POSTs only from Telegram address ranges.
 pub async fn telegram_guard(
     req: axum::extract::Request,
     next: axum::middleware::Next,
@@ -200,6 +209,7 @@ mod tests {
         assert!(ip_allowed("149.154.167.220"));
         assert!(ip_allowed("91.108.56.1"));
         assert!(ip_allowed("2001:67c:4e8::1"));
+        assert!(!ip_allowed("149.154.1.1"));
         assert!(!ip_allowed("1.2.3.4"));
         assert!(!ip_allowed(""));
     }

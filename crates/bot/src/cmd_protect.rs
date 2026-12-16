@@ -32,7 +32,8 @@ type FloodMap = HashMap<(i64, i64), VecDeque<Instant>>;
 static FLOOD: LazyLock<Mutex<FloodMap>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 type RaidMap = HashMap<i64, (VecDeque<Instant>, Option<Instant>)>;
 static RAID: LazyLock<Mutex<RaidMap>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-static PENDING_ANSWER: LazyLock<Mutex<HashMap<(i64, i64), String>>> =
+type PendingAnswer = HashMap<(i64, i64), (String, Instant)>;
+static PENDING_ANSWER: LazyLock<Mutex<PendingAnswer>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static PENDING_CAPTCHA: LazyLock<Mutex<HashMap<(i64, i64), ()>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -262,7 +263,19 @@ pub async fn on_text(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
         .unwrap_or_else(|e| e.into_inner())
         .get(&(chat_id, user_id))
         .cloned();
-    if let Some(expected) = pending {
+    if let Some((expected, deadline)) = pending {
+        if Instant::now() > deadline {
+            PENDING_ANSWER
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&(chat_id, user_id));
+            PENDING_CAPTCHA
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&(chat_id, user_id));
+            let _ = bot.delete_message(msg.chat.id, msg.id).await;
+            return Ok(());
+        }
         let got = msg.text().unwrap_or("").trim().to_string();
         if got.eq_ignore_ascii_case(&expected) {
             let _ = bot
@@ -705,6 +718,13 @@ pub async fn on_join_captcha(bot: Bot, msg: Message, state: BotState, me: Me) ->
         .ok()
         .flatten()
         .unwrap_or_else(|| "math".to_string());
+    let timeout_secs = repo::captcha_cfg::get_timeout(&state.pool, chat_id)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(60)
+        .clamp(1, 600) as u64;
+    let deadline = Instant::now() + Duration::from_secs(timeout_secs);
     let seed = (std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -717,7 +737,7 @@ pub async fn on_join_captcha(bot: Bot, msg: Message, state: BotState, me: Me) ->
         PENDING_ANSWER
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert((chat_id, uid), answer);
+            .insert((chat_id, uid), (answer, deadline));
         bot.send_message(
             msg.chat.id,
             format!(
@@ -736,7 +756,7 @@ pub async fn on_join_captcha(bot: Bot, msg: Message, state: BotState, me: Me) ->
         PENDING_ANSWER
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert((chat_id, uid), code.clone());
+            .insert((chat_id, uid), (code.clone(), deadline));
         let png = crate::antispam::make_captcha_png(&code);
         bot.send_photo(
             msg.chat.id,
@@ -754,7 +774,7 @@ pub async fn on_join_captcha(bot: Bot, msg: Message, state: BotState, me: Me) ->
         PENDING_ANSWER
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert((chat_id, uid), code.clone());
+            .insert((chat_id, uid), (code.clone(), deadline));
         bot.send_message(
             msg.chat.id,
             format!("🔐 Captcha: ketik kode ini untuk verifikasi: <code>{code}</code>"),

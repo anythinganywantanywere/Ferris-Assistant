@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use chrono::{Timelike, Utc};
 use ferris_db::PgPool;
 use ferris_db::repo;
 use teloxide::prelude::*;
@@ -22,15 +23,23 @@ async fn night_mode(pool: &PgPool) {
     let Ok(modes) = repo::tasks_cfg::night_modes(pool).await else {
         return;
     };
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    let minute = ((now / 60) % 1440) as i32;
     for (chat_id, start, end, types) in modes {
         if types.trim().is_empty() {
             continue;
         }
+        let minute = repo::ferris_extra2::timezone_get(pool, chat_id)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|tz| tz.parse::<chrono_tz::Tz>().ok())
+            .map(|tz| {
+                let n = Utc::now().with_timezone(&tz);
+                n.hour() as i32 * 60 + n.minute() as i32
+            })
+            .unwrap_or_else(|| {
+                let n = Utc::now();
+                n.hour() as i32 * 60 + n.minute() as i32
+            });
         let active = if start <= end {
             minute >= start && minute < end
         } else {

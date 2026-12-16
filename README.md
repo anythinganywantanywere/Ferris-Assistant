@@ -2,7 +2,7 @@
 
 > A Telegram group management bot written in Rust — fast, modular, and self-hosted.
 
-Ferris Assistant is a Telegram group management bot written in Rust — fast, modular, and self-hosted. It runs as a single binary, supports long polling and webhooks, stores data in PostgreSQL, caches Telegram admin lookups in Redis, and ships with a button-driven help menu covering all 210 commands.
+Ferris Assistant is a Telegram group management bot written in Rust — fast, modular, and self-hosted. It runs as a single binary, supports long polling and webhooks, stores data in PostgreSQL, caches Telegram admin lookups in Redis, and ships with a button-driven help menu covering all 221 commands.
 
 [![Rust](https://img.shields.io/badge/Rust-1.100-f74c00?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Teloxide](https://img.shields.io/badge/Teloxide-0.17-4A90D9)](https://github.com/teloxide/teloxide)
@@ -39,7 +39,7 @@ Ferris Assistant is a Telegram group management bot written in Rust — fast, mo
 
 ## Features
 
-- **210 commands in 7 modules** — moderation, content, protection, admin, federation, extra tools, and core
+- **221 commands in 7 modules** — moderation, content, protection, admin, federation, extra tools, and core
 - **Inline help menu** — `/start` or `/help` opens a fully button-driven browser (modules → paginated command list → per-command card with usage, example, and notes). No typing needed to explore.
 - **Moderation** — ban, unban, kick, mute, warn with limits and actions, temp-ban, temp-mute, restrict, silent variants (`sban`, `skick`, `swarn`, `smute`), ban records, log channels
 - **Content tools** — notes, keyword filters, rules, welcome/goodbye messages, sticker blacklist, service-message cleanup
@@ -279,7 +279,7 @@ All commands are also listed inside the inline help menu. Counts below match the
 | 🧰 **Extra** | 52 | `report` `reports` `afk` `reactions` `connect` `stats` `about` `commands` `approve` `approved` `digest` `nightmode` `probation` `spamfilter` `spamsamples` `timezone` |
 | 🏠 **Core** | 5 | `start` `ping` `id` `help` `lang` |
 
-**Total: 210 commands.** Run `/help` in the group for the interactive, button-based reference.
+**Total: 221 commands.** Run `/help` in the group for the interactive, button-based reference.
 
 ---
 

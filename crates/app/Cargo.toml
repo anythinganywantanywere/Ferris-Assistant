@@ -9,6 +9,8 @@ ferris-cache = { version = "0.1.0", path = "../cache" }
 ferris-core = { version = "0.1.0", path = "../core" }
 ferris-db = { version = "0.1.0", path = "../db" }
 anyhow = "1.0.105"
+chrono = "0.4.46"
+chrono-tz = "0.10"
 axum = "0.8.9"
 dotenvy = "0.15.7"
 reqwest = "0.13.5"
