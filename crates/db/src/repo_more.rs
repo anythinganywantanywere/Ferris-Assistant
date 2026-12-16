@@ -961,6 +961,26 @@ pub mod ferris {
             .collect())
     }
 
+    pub async fn chat_stats_today(pool: &PgPool, chat_id: i64) -> R<(i64, i64, i64)> {
+        let row = sqlx::query_as::<_, (i64, i64, i64)>(
+            "SELECT COALESCE(SUM(messages),0), COALESCE(SUM(joins),0), COALESCE(SUM(leaves),0) FROM chat_daily_stats WHERE chat_id = $1 AND day = to_char(CURRENT_DATE,'YYYY-MM-DD')",
+        )
+        .bind(chat_id)
+        .fetch_one(pool)
+        .await?;
+        Ok(row)
+    }
+
+    pub async fn chat_messages_total(pool: &PgPool, chat_id: i64) -> R<i64> {
+        let row = sqlx::query_as::<_, (i64,)>(
+            "SELECT COALESCE(SUM(messages),0) FROM chat_daily_stats WHERE chat_id = $1",
+        )
+        .bind(chat_id)
+        .fetch_one(pool)
+        .await?;
+        Ok(row.0)
+    }
+
     pub async fn user_count(pool: &PgPool) -> R<i64> {
         let row: (i64,) = sqlx::query_as("SELECT count(*) FROM users")
             .fetch_one(pool)
