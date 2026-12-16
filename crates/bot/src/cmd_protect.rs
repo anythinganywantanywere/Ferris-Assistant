@@ -818,3 +818,21 @@ pub async fn on_join_request(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn raid_triggers_after_threshold_and_kicks_while_active() {
+        let chat = -9988;
+        let (k1, t1) = raid_hit(chat, Some(60), Some(60), Some(2));
+        let (k2, t2) = raid_hit(chat, Some(60), Some(60), Some(2));
+        let (k3, t3) = raid_hit(chat, Some(60), Some(60), Some(2));
+        let (k4, _) = raid_hit(chat, Some(60), Some(60), Some(2));
+        assert!(!k1 && !t1);
+        assert!(!k2 && !t2);
+        assert!(k3 && t3);
+        assert!(k4);
+    }
+}

@@ -1547,3 +1547,13 @@ pub fn by_module(module: &str) -> Vec<&'static CmdInfo> {
     v.sort_by(|a, b| a.name.cmp(b.name));
     v
 }
+
+/// Case-insensitive substring search over command names and descriptions.
+pub fn search(query: &str) -> Vec<&'static CmdInfo> {
+    let q = query.to_lowercase();
+    CATALOG
+        .iter()
+        .filter(|c| c.name.contains(&q) || c.desc.to_lowercase().contains(&q))
+        .take(8)
+        .collect()
+}

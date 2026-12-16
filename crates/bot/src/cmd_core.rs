@@ -274,6 +274,24 @@ pub async fn help(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
             .await?;
         return Ok(());
     }
+    let hits = help_catalog::search(&arg);
+    if !hits.is_empty() {
+        let rows: Vec<Vec<InlineKeyboardButton>> = hits
+            .chunks(2)
+            .map(|chunk| {
+                chunk
+                    .iter()
+                    .map(|c| InlineKeyboardButton::callback(c.name, format!("cmd:{}", c.name)))
+                    .collect()
+            })
+            .collect();
+        let text = i18n::tfn(&lang, "help_search_title", &[("q", &util::esc(&arg))]);
+        bot.send_message(msg.chat.id, text)
+            .parse_mode(ParseMode::Html)
+            .reply_markup(InlineKeyboardMarkup::new(rows))
+            .await?;
+        return Ok(());
+    }
     util::send_t(&bot, &state, &msg, "help_module_not_found", &[]).await?;
     Ok(())
 }

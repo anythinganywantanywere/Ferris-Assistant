@@ -625,6 +625,13 @@ mod tests {
     }
 
     #[test]
+    fn search_returns_matching_commands() {
+        let hits = help_catalog::search("ban");
+        assert!(hits.iter().any(|c| c.name == "ban"));
+        assert!(help_catalog::search("zzzz-not-a-command").is_empty());
+    }
+
+    #[test]
     fn captcha_attempts_alias_resolves() {
         assert!(matches!(
             Command::parse("/captchaattempts", "ferrisassistant_bot"),

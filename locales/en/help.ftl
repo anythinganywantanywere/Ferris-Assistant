@@ -25,3 +25,4 @@ help_tip_optional = Arguments in [square brackets] are optional.
 help_tip_replace = Replace the text inside &lt;angle brackets&gt; with the real value.
 help_tip_none = No arguments needed — just run the command.
 help_btn_menu = 🏠 Menu
+help_search_title = Search results for {$q}
