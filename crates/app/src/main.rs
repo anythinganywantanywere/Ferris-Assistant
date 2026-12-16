@@ -48,6 +48,11 @@ async fn main() -> anyhow::Result<()> {
         .context("Redis connect failed")?;
     tracing::info!("database and cache connected");
 
+    let http_state = http::HttpState {
+        pool: pool.clone(),
+        cache: cache.clone(),
+        start: std::time::Instant::now(),
+    };
     let state = ferris_bot::BotState::new(pool, cache, cfg.clone());
 
     let mut bot = Bot::new(cfg.bot_token.clone());
@@ -90,7 +95,7 @@ async fn main() -> anyhow::Result<()> {
             teloxide::update_listeners::webhooks::axum_to_router(bot.clone(), options)
                 .await
                 .context("Telegram setWebhook failed")?;
-        let app = router.merge(http::router());
+        let app = router.merge(http::router(http_state));
         tokio::spawn(async move {
             match tokio::net::TcpListener::bind(addr).await {
                 Ok(tcp) => {
@@ -118,7 +123,7 @@ async fn main() -> anyhow::Result<()> {
             polling = polling.drop_pending_updates();
         }
         let listener = polling.delete_webhook().await.build();
-        http::spawn(cfg.http_port);
+        http::spawn(cfg.http_port, http_state);
         tracing::info!("starting long polling");
         dispatcher
             .dispatch_with_listener(

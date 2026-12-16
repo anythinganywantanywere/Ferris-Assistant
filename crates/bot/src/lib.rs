@@ -29,6 +29,34 @@ pub type HandlerResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;
 
 /// Number of command updates received (exposed by /metrics).
 pub static COMMANDS_HANDLED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static MESSAGES_TOTAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static CALLBACKS_TOTAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static FLOOD_TRIGGERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static GBAN_ENFORCEMENTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn command_counts_map() -> &'static std::sync::Mutex<std::collections::HashMap<String, u64>> {
+    static MAP: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, u64>>> =
+        std::sync::OnceLock::new();
+    MAP.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// Count one handled command under its (lowercased) name.
+pub fn inc_command(name: &str) {
+    let mut m = command_counts_map()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    *m.entry(name.to_string()).or_insert(0) += 1;
+}
+
+/// Per-command counters, sorted by name.
+pub fn command_counts() -> Vec<(String, u64)> {
+    let m = command_counts_map()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let mut v: Vec<(String, u64)> = m.iter().map(|(k, n)| (k.clone(), *n)).collect();
+    v.sort_by(|a, b| a.0.cmp(&b.0));
+    v
+}
 
 /// Command set for the implemented commands.
 #[derive(BotCommands, Clone, Debug)]
@@ -272,10 +300,11 @@ pub fn schema() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>> {
         .filter_command::<Command>()
         .filter_async(|cmd: Command, msg: Message, state: BotState| async move {
             COMMANDS_HANDLED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let name = format!("{cmd:?}").to_lowercase();
+            inc_command(&name);
             if msg.chat.is_private() {
                 return true;
             }
-            let name = format!("{cmd:?}").to_lowercase();
             !ferris_db::repo::disable::is_disabled(&state.pool, msg.chat.id.0, &name)
                 .await
                 .unwrap_or(false)
@@ -569,6 +598,12 @@ mod tests {
             Command::parse("/clearrules", "ferrisassistant_bot"),
             Ok(Command::ResetRules)
         ));
+    }
+
+    #[test]
+    fn named_placeholders_are_replaced() {
+        let s = i18n::tfn("en", "gban_enforced", &[("0", "Bob"), ("1", "spam")]);
+        assert!(s.contains("Bob") && s.contains("spam"));
     }
 
     #[test]

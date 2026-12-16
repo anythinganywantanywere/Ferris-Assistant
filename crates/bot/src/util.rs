@@ -1,5 +1,6 @@
 //! Shared helpers: language lookup, permission checks, target parsing, HTML.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use ferris_cache::CacheError;
@@ -26,8 +27,35 @@ pub fn args_of(msg: &Message) -> String {
 
 /// Effective language for a message: user language in private, chat language
 /// in groups, restricted to `ENABLED_LOCALES`, fallback English.
+const LANG_TTL: Duration = Duration::from_secs(120);
+type LangCache = HashMap<(i64, bool), (String, std::time::Instant)>;
+
+fn lang_cache() -> &'static std::sync::Mutex<LangCache> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<LangCache>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+/// Drop the cached language for a chat id / user id after /lang changes it.
+pub fn invalidate_lang_cache(id: i64) {
+    let mut c = lang_cache().lock().unwrap_or_else(|e| e.into_inner());
+    c.remove(&(id, true));
+    c.remove(&(id, false));
+}
+
 pub async fn lang_for(state: &BotState, msg: &Message) -> String {
     let fallback = || "en".to_string();
+    let is_private = msg.chat.id.0 > 0;
+    let cache_id = if is_private {
+        msg.from.as_ref().map(|u| u.id.0 as i64).unwrap_or(0)
+    } else {
+        msg.chat.id.0
+    };
+    if let Ok(c) = lang_cache().lock()
+        && let Some((lang, at)) = c.get(&(cache_id, is_private))
+        && at.elapsed() < LANG_TTL
+    {
+        return lang.clone();
+    }
     let raw = if msg.chat.id.0 > 0 {
         let uid = msg.from.as_ref().map(|u| u.id.0 as i64).unwrap_or(0);
         repo::users::get(&state.pool, uid)
@@ -43,7 +71,7 @@ pub async fn lang_for(state: &BotState, msg: &Message) -> String {
             .and_then(|c| c.language)
     };
     let enabled = &state.cfg.enabled_locales;
-    match raw {
+    let lang = match raw {
         Some(l)
             if enabled.iter().any(|e| e == &l)
                 && crate::i18n::available().contains(&l.as_str()) =>
@@ -51,7 +79,17 @@ pub async fn lang_for(state: &BotState, msg: &Message) -> String {
             l
         }
         _ => fallback(),
+    };
+    if let Ok(mut c) = lang_cache().lock() {
+        if c.len() > 5000 {
+            c.clear();
+        }
+        c.insert(
+            (cache_id, is_private),
+            (lang.clone(), std::time::Instant::now()),
+        );
     }
+    lang
 }
 
 pub async fn is_owner(state: &BotState, user_id: i64) -> bool {

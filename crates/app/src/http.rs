@@ -1,29 +1,178 @@
-//! HTTP endpoints: /health, /ready, /metrics (Prometheus text exposition).
+//! HTTP endpoints: /health, /ready (active DB + Redis checks) and /metrics
+//! in Prometheus text exposition format.
 
-use axum::{Router, routing::get};
+use std::sync::atomic::Ordering;
+use std::time::Instant;
 
-pub fn router() -> Router {
+use axum::Router;
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::Json;
+use axum::routing::get;
+use ferris_cache::Cache;
+use ferris_db::PgPool;
+use serde_json::json;
+
+#[derive(Clone)]
+pub struct HttpState {
+    pub pool: PgPool,
+    pub cache: Cache,
+    pub start: Instant,
+}
+
+pub fn router(state: HttpState) -> Router {
     Router::new()
-        .route("/health", get(|| async { "ok" }))
-        .route("/ready", get(|| async { "ready" }))
+        .route("/health", get(health))
+        .route("/ready", get(ready))
         .route("/metrics", get(metrics))
+        .with_state(state)
 }
 
-async fn metrics() -> String {
-    let cmds = ferris_bot::COMMANDS_HANDLED.load(std::sync::atomic::Ordering::Relaxed);
-    format!("ferris_up 1\nferris_build{{stage=\"M9\"}} 1\nferris_commands_total {cmds}\n")
+async fn health(State(st): State<HttpState>) -> Json<serde_json::Value> {
+    Json(json!({
+        "status": "ok",
+        "uptime_seconds": st.start.elapsed().as_secs(),
+        "version": env!("CARGO_PKG_VERSION"),
+    }))
 }
 
-pub fn spawn(port: u16) {
+async fn ready(State(st): State<HttpState>) -> (StatusCode, Json<serde_json::Value>) {
+    let db_ok = sqlx::query("SELECT 1").execute(&st.pool).await.is_ok();
+    let redis_ok = st.cache.ping().await;
+    let all_ok = db_ok && redis_ok;
+    let code = if all_ok {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    (
+        code,
+        Json(json!({
+            "status": if all_ok { "ready" } else { "degraded" },
+            "checks": { "database": db_ok, "redis": redis_ok },
+        })),
+    )
+}
+
+async fn metrics(State(st): State<HttpState>) -> String {
+    let chats: i64 = sqlx::query_as::<_, (i64,)>("SELECT count(*) FROM chats")
+        .fetch_one(&st.pool)
+        .await
+        .map(|r| r.0)
+        .unwrap_or(0);
+    let users: i64 = sqlx::query_as::<_, (i64,)>("SELECT count(*) FROM users")
+        .fetch_one(&st.pool)
+        .await
+        .map(|r| r.0)
+        .unwrap_or(0);
+    render_metrics(RenderInput {
+        version: env!("CARGO_PKG_VERSION"),
+        commands: ferris_bot::COMMANDS_HANDLED.load(Ordering::Relaxed),
+        by_name: &ferris_bot::command_counts(),
+        messages: ferris_bot::MESSAGES_TOTAL.load(Ordering::Relaxed),
+        callbacks: ferris_bot::CALLBACKS_TOTAL.load(Ordering::Relaxed),
+        flood: ferris_bot::FLOOD_TRIGGERS.load(Ordering::Relaxed),
+        gban: ferris_bot::GBAN_ENFORCEMENTS.load(Ordering::Relaxed),
+        chats,
+        users,
+    })
+}
+
+pub struct RenderInput<'a> {
+    pub version: &'a str,
+    pub commands: u64,
+    pub by_name: &'a [(String, u64)],
+    pub messages: u64,
+    pub callbacks: u64,
+    pub flood: u64,
+    pub gban: u64,
+    pub chats: i64,
+    pub users: i64,
+}
+
+/// Build the Prometheus text exposition with HELP/TYPE headers.
+pub fn render_metrics(i: RenderInput<'_>) -> String {
+    let mut out = String::new();
+    out.push_str(
+        "# HELP ferris_up 1 if the bot process is running\n# TYPE ferris_up gauge\nferris_up 1\n",
+    );
+    out.push_str(&format!(
+        "# HELP ferris_build_info Build information\n# TYPE ferris_build_info gauge\nferris_build_info{{version=\"{}\"}} 1\n",
+        i.version
+    ));
+    out.push_str("# HELP ferris_commands_total Commands processed, by command name\n# TYPE ferris_commands_total counter\n");
+    for (name, n) in i.by_name {
+        out.push_str(&format!(
+            "ferris_commands_total{{command=\"{name}\"}} {n}\n"
+        ));
+    }
+    let _ = i.commands;
+    out.push_str(&format!(
+        "# HELP ferris_messages_total Group messages processed\n# TYPE ferris_messages_total counter\nferris_messages_total {}\n",
+        i.messages
+    ));
+    out.push_str(&format!(
+        "# HELP ferris_callbacks_total Callback queries processed\n# TYPE ferris_callbacks_total counter\nferris_callbacks_total {}\n",
+        i.callbacks
+    ));
+    out.push_str(&format!(
+        "# HELP ferris_flood_triggers_total Antiflood triggers\n# TYPE ferris_flood_triggers_total counter\nferris_flood_triggers_total {}\n",
+        i.flood
+    ));
+    out.push_str(&format!(
+        "# HELP ferris_gban_enforcements_total Global ban enforcements\n# TYPE ferris_gban_enforcements_total counter\nferris_gban_enforcements_total {}\n",
+        i.gban
+    ));
+    out.push_str(&format!(
+        "# HELP ferris_chats_active Known chats\n# TYPE ferris_chats_active gauge\nferris_chats_active {}\n",
+        i.chats
+    ));
+    out.push_str(&format!(
+        "# HELP ferris_users_active Known users\n# TYPE ferris_users_active gauge\nferris_users_active {}\n",
+        i.users
+    ));
+    out
+}
+
+pub fn spawn(port: u16, state: HttpState) {
     tokio::spawn(async move {
         match tokio::net::TcpListener::bind(("0.0.0.0", port)).await {
             Ok(listener) => {
                 tracing::info!(port, "http server listening (/health, /ready, /metrics)");
-                if let Err(err) = axum::serve(listener, router()).await {
+                if let Err(err) = axum::serve(listener, router(state)).await {
                     tracing::error!(%err, "http server error");
                 }
             }
             Err(err) => tracing::error!(%err, port, "http bind failed"),
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn metrics_have_help_type_and_labels() {
+        let by = vec![("ban".to_string(), 3u64), ("help".to_string(), 1u64)];
+        let out = render_metrics(RenderInput {
+            version: "0.1.0",
+            commands: 4,
+            by_name: &by,
+            messages: 10,
+            callbacks: 2,
+            flood: 1,
+            gban: 1,
+            chats: 5,
+            users: 9,
+        });
+        assert!(out.contains("# TYPE ferris_commands_total counter"));
+        assert!(out.contains("ferris_commands_total{command=\"ban\"} 3"));
+        assert!(out.contains("ferris_messages_total 10"));
+        assert!(out.contains("ferris_callbacks_total 2"));
+        assert!(out.contains("ferris_flood_triggers_total 1"));
+        assert!(out.contains("ferris_gban_enforcements_total 1"));
+        assert!(out.contains("ferris_chats_active 5"));
+        assert!(!out.contains("stage="));
+    }
 }

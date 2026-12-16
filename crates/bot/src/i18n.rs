@@ -39,6 +39,15 @@ pub fn tf(lang: &str, key: &str, args: &[&str]) -> String {
     out
 }
 
+/// Translate with named placeholders: `{name}` is replaced from `args`.
+pub fn tfn(lang: &str, key: &str, args: &[(&str, &str)]) -> String {
+    let mut out = t(lang, key);
+    for (k, v) in args {
+        out = out.replace(&format!("{{{k}}}"), v);
+    }
+    out
+}
+
 /// Available languages shipped with the bot.
 pub fn available() -> &'static [&'static str] {
     &["en", "id"]

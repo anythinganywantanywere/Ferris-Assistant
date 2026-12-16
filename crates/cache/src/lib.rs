@@ -72,6 +72,14 @@ impl Cache {
         Ok(())
     }
 
+    /// Redis health probe (`PING`).
+    pub async fn ping(&self) -> bool {
+        let mut conn = self.conn.clone();
+        let res: Result<String, redis::RedisError> =
+            redis::cmd("PING").query_async(&mut conn).await;
+        res.map(|r| r == "PONG").unwrap_or(false)
+    }
+
     pub async fn invalidate(&self, key: &str) -> Result<(), CacheError> {
         let mut conn = self.conn.clone();
         let _: i64 = conn.del(key).await?;

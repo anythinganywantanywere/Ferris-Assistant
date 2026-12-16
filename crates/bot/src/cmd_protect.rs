@@ -239,6 +239,7 @@ fn message_kinds(msg: &Message) -> Vec<&'static str> {
 /// Watcher on every group message: protection rules first, then content
 /// (notes/filters) via `cmd_content::on_text`.
 pub async fn on_text(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
+    crate::MESSAGES_TOTAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     util::touch(&state, &msg).await;
     let chat_id = msg.chat.id.0;
     if chat_id > 0 {
@@ -304,6 +305,7 @@ pub async fn on_text(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
         let body = msg.text().or_else(|| msg.caption()).unwrap_or("");
         // global ban enforcement
         if let Ok(Some(reason)) = repo::ferris::gban_reason(&state.pool, user_id).await {
+            crate::GBAN_ENFORCEMENTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let _ = bot.delete_message(msg.chat.id, msg.id).await;
             let _ = bot
                 .ban_chat_member(ChatId(chat_id), UserId(user_id as u64))
@@ -450,6 +452,7 @@ pub async fn on_text(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
                 q.len()
             };
             if count as i64 > limit {
+                crate::FLOOD_TRIGGERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let _ = bot.delete_message(msg.chat.id, msg.id).await;
                 let _ = util::send_t(&bot, &state, &msg, "flood_triggered", &[]).await;
                 match cfg.action.as_deref().unwrap_or("delete") {
@@ -558,6 +561,7 @@ pub async fn on_join_captcha(bot: Bot, msg: Message, state: BotState, me: Me) ->
 
 /// Callback handler for `captcha:<chat_id>:<user_id>`.
 pub async fn on_captcha_callback(bot: Bot, q: CallbackQuery, state: BotState) -> HandlerResult {
+    crate::CALLBACKS_TOTAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let Some(data) = q.data.as_deref() else {
         return Ok(());
     };

@@ -280,6 +280,7 @@ pub async fn help(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
 
 /// Callback handler for `help:*` (menu/module/pagination) and `cmd:*` (command detail).
 pub async fn on_help_callback(bot: Bot, q: CallbackQuery, state: BotState) -> HandlerResult {
+    crate::CALLBACKS_TOTAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let Some(data) = q.data.clone() else {
         return Ok(());
     };
@@ -360,6 +361,8 @@ pub async fn lang(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
             .await
             .ok();
     }
+    util::invalidate_lang_cache(chat_id);
+    util::invalidate_lang_cache(user_id);
     util::send_t(&bot, &state, &msg, "lang_set", &[&arg]).await?;
     Ok(())
 }
