@@ -311,18 +311,7 @@ REDIS_TEST_URL='redis://127.0.0.1:56379' \
 cargo test --workspace
 ```
 
-The repo also contains mock Bot API servers under `analysis/` used for end-to-end handler tests without hitting Telegram:
-
-| Script | Purpose |
-|---|---|
-| `mock_tg.py` | Basic command smoke test |
-| `mock_all.py` | Full 84-update e2e across implemented commands |
-| `mock_extra_batch.py` | e2e for the extra command batch |
-| `mock_help.py` / `mock_help2.py` | e2e for inline help menu & callbacks |
-
-Run against a mock with `TELOXIDE_API_URL=http://127.0.0.1:<port> USE_WEBHOOKS=false`.
-
----
+Handler flows were also exercised end-to-end with a local mock Bot API server (`TELOXIDE_API_URL`) so commands can be tested without hitting Telegram.
 
 ## Docker & CI
 

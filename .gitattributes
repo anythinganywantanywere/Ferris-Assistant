@@ -1,0 +1,2 @@
+# SQL migrations are the database schema (applied by sqlx at boot), not app code.
+migrations/*.sql linguist-generated=true
