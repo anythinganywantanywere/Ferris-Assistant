@@ -120,7 +120,7 @@ ferris-assistant/
 
 ```bash
 # 1. Clone
-git clone https://github.com/qinariii/Ferris-Assistant.git
+git clone https://github.com/anythinganywantanywere/Ferris-Assistant.git
 cd Ferris-Assistant
 
 # 2. Configure
