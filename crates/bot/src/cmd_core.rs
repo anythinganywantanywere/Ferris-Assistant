@@ -207,7 +207,7 @@ fn command_view(lang: &str, name: &str) -> Option<(String, InlineKeyboardMarkup)
     let text = format!(
         "{} <b>/{name}</b>\n{desc}\n\n<b>{usage_t}</b>\n<code>{usage}</code>\n\n<b>{example_t}</b>\n<code>{example}</code>\n\n{tips_t}\n{tips_txt}\n\n{module_t}: {title} ({count})",
         module_emoji(c.module),
-        desc = util::esc(c.desc),
+        desc = util::esc(help_catalog::desc(lang, c)),
         usage_t = i18n::t(lang, "help_cmd_usage"),
         usage = util::esc(c.usage),
         example_t = i18n::t(lang, "help_example_title"),
@@ -284,7 +284,7 @@ pub async fn help(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
             .await?;
         return Ok(());
     }
-    let hits = help_catalog::search(&arg);
+    let hits = help_catalog::search_lang(&lang, &arg);
     if !hits.is_empty() {
         let rows: Vec<Vec<InlineKeyboardButton>> = hits
             .chunks(2)
@@ -420,5 +420,50 @@ pub async fn on_run_callback(bot: Bot, q: CallbackQuery, state: BotState) -> Han
         "commands" => crate::cmd_extra::commands(bot, m, state).await,
         "extend" => crate::cmd_extra::extend(bot, m, state).await,
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every command card must be valid Telegram HTML: any `<` in the text has
+    /// to open one of the tags Telegram accepts, otherwise the whole message is
+    /// rejected and the user gets no reply at all.
+    #[test]
+    fn command_cards_use_only_supported_html_tags() {
+        let allowed = [
+            "b",
+            "i",
+            "u",
+            "s",
+            "code",
+            "pre",
+            "a",
+            "blockquote",
+            "tg-spoiler",
+        ];
+        for c in help_catalog::CATALOG {
+            for lang in ["en", "id"] {
+                let (text, _) = command_view(lang, c.name).expect("card");
+                let mut rest = text.as_str();
+                while let Some(i) = rest.find('<') {
+                    let tail = &rest[i + 1..];
+                    let end = tail.find('>').expect("unclosed tag");
+                    let tag = &tail[..end];
+                    let name = tag
+                        .trim_start_matches('/')
+                        .split_whitespace()
+                        .next()
+                        .unwrap_or("");
+                    assert!(
+                        allowed.contains(&name),
+                        "{} ({lang}) renders unsupported tag <{tag}>",
+                        c.name
+                    );
+                    rest = &tail[end + 1..];
+                }
+            }
+        }
     }
 }

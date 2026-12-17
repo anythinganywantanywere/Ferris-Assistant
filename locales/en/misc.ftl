@@ -77,3 +77,15 @@ web_usage = Usage: {$a0}
 web_none = Nothing found.
 web_error = Lookup failed. Try again later.
 zombies_none = No inactive users found.
+spam_alert_title = 🚫 Spam removed ({$a0})
+spam_alert_body = From: <a href="tg://user?id={$a0}">{$a1}</a>
+    <blockquote>{$a2}</blockquote>
+spam_btn_ham = Not spam
+spam_btn_dismiss = Dismiss
+spam_alert_expired = This alert has expired.
+spam_alert_dismissed = Alert dismissed.
+spam_marked_ham = Marked as ham — the filter learned from it.
+logcat_unknown = Unknown log category. Use: settings, admin, user, automated, reports, other, warns.
+forgetspam_usage = Usage: /forgetspam [id] — without an id every sample is removed.
+forgetspam_one_ok = Removed sample #{$a0}.
+forgetspam_one_none = No sample #{$a0} in this chat.

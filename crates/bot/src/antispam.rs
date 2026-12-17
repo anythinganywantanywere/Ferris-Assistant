@@ -285,6 +285,55 @@ pub async fn check(state: &BotState, chat_id: i64, user_id: i64, text: &str) -> 
     allow()
 }
 
+/// Extract lowercased hostnames from links in `text` (`http(s)://`, `www.`,
+/// `t.me/`). Bare words are ignored so ordinary sentences never match.
+pub fn extract_domains(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for token in text.split_whitespace() {
+        let t = token.trim_matches(|c: char| {
+            matches!(
+                c,
+                '.' | '!' | '?' | ':' | ';' | ',' | ')' | '(' | '[' | ']' | '"' | '\'' | '<' | '>'
+            )
+        });
+        if t.contains('@') {
+            continue;
+        }
+        let host = if let Some(rest) = t
+            .strip_prefix("https://")
+            .or_else(|| t.strip_prefix("http://"))
+        {
+            rest.split(['/', '?', '#']).next().unwrap_or("")
+        } else if let Some(rest) = t.strip_prefix("www.") {
+            rest.split(['/', '?', '#']).next().unwrap_or("")
+        } else if t.starts_with("t.me/") {
+            "t.me"
+        } else {
+            continue;
+        };
+        let host = host
+            .split(':')
+            .next()
+            .unwrap_or("")
+            .trim_start_matches("www.")
+            .to_lowercase();
+        if host.contains('.') && !host.is_empty() {
+            out.push(host);
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// True when `domain` is on the allowlist or is a subdomain of an entry.
+pub fn domain_allowed(domain: &str, allow: &[String]) -> bool {
+    allow.iter().any(|a| {
+        let a = a.trim().trim_start_matches("www.").to_lowercase();
+        !a.is_empty() && (domain == a || domain.ends_with(&format!(".{a}")))
+    })
+}
+
 fn db_action_static(action: &str) -> Option<&'static str> {
     match action {
         "ban" => Some("ban"),

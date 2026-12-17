@@ -3,7 +3,7 @@
 
 use ferris_db::repo;
 use teloxide::prelude::*;
-use teloxide::types::{InputFile, Me};
+use teloxide::types::{InlineKeyboardButton, InlineKeyboardMarkup, InputFile, Me};
 
 use crate::HandlerResult;
 use crate::state::BotState;
@@ -93,26 +93,109 @@ pub async fn log_cmd(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
     Ok(())
 }
 
-pub async fn logcategories(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
-    match repo::ferris_extra2::log_row(&state.pool, msg.chat.id.0).await? {
-        Some((_ch, s, a, u, au, r, o, w)) => {
-            let names = [
-                ("settings", s),
-                ("admin", a),
-                ("user", u),
-                ("automated", au),
-                ("reports", r),
-                ("other", o),
-                ("warns", w),
-            ];
-            let text = names
-                .iter()
-                .map(|(n, v)| format!("{n}: {}", if *v { "on" } else { "off" }))
-                .collect::<Vec<_>>()
-                .join("\n");
-            bot.send_message(msg.chat.id, text).await?;
+/// Text and keyboard for the log-category panel (shared by the command and
+/// its callbacks so both render identically).
+async fn logcat_view(state: &BotState, chat_id: i64) -> Option<(String, InlineKeyboardMarkup)> {
+    let (_ch, s, a, u, au, r, o, w) = repo::ferris_extra2::log_row(&state.pool, chat_id)
+        .await
+        .ok()??;
+    let names = [
+        ("settings", s),
+        ("admin", a),
+        ("user", u),
+        ("automated", au),
+        ("reports", r),
+        ("other", o),
+        ("warns", w),
+    ];
+    let text = names
+        .iter()
+        .map(|(n, v)| format!("{n}: {}", if *v { "on" } else { "off" }))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let rows: Vec<Vec<InlineKeyboardButton>> = names
+        .chunks(2)
+        .map(|c| {
+            c.iter()
+                .map(|(n, v)| {
+                    InlineKeyboardButton::callback(
+                        format!("{n} {}", if *v { "✅" } else { "❌" }),
+                        format!("logcat:{n}"),
+                    )
+                })
+                .collect()
+        })
+        .collect();
+    Some((text, InlineKeyboardMarkup::new(rows)))
+}
+
+pub async fn logcategories(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerResult {
+    let arg = util::args_of(&msg).trim().to_ascii_lowercase();
+    if !arg.is_empty() {
+        if !util::admin_guard(&bot, &state, &msg, &me, false).await {
+            return Ok(());
+        }
+        match repo::ferris_extra2::log_category_toggle(&state.pool, msg.chat.id.0, &arg).await? {
+            Some(v) => {
+                util::send_t(
+                    &bot,
+                    &state,
+                    &msg,
+                    "toggle_ok",
+                    &[&arg, if v { "on" } else { "off" }],
+                )
+                .await?;
+            }
+            None => util::send_t(&bot, &state, &msg, "logcat_unknown", &[]).await?,
+        }
+        return Ok(());
+    }
+    match logcat_view(&state, msg.chat.id.0).await {
+        Some((text, kb)) => {
+            bot.send_message(msg.chat.id, text).reply_markup(kb).await?;
         }
         None => util::send_t(&bot, &state, &msg, "log_none", &[]).await?,
+    }
+    Ok(())
+}
+
+/// Callback handler for `logcat:<category>` — flips one audit-log category.
+pub async fn on_logcat_callback(bot: Bot, q: CallbackQuery, state: BotState) -> HandlerResult {
+    crate::CALLBACKS_TOTAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let Some(cat) = q.data.as_deref().and_then(|d| d.strip_prefix("logcat:")) else {
+        return Ok(());
+    };
+    let Some(m) = q.message.clone() else {
+        return Ok(());
+    };
+    let chat_id = m.chat().id.0;
+    let uid = q.from.id.0 as i64;
+    if !util::is_admin(&bot, &state, chat_id, uid).await {
+        let _ = bot
+            .answer_callback_query(q.id.clone())
+            .text("admin only")
+            .await;
+        return Ok(());
+    }
+    match repo::ferris_extra2::log_category_toggle(&state.pool, chat_id, cat).await? {
+        Some(v) => {
+            let _ = bot
+                .answer_callback_query(q.id.clone())
+                .text(format!("{cat}: {}", if v { "on" } else { "off" }))
+                .await;
+            if let Some((text, kb)) = logcat_view(&state, chat_id).await {
+                let _ = bot
+                    .edit_message_text(ChatId(chat_id), m.id(), text)
+                    .reply_markup(kb)
+                    .await;
+            }
+        }
+        None => {
+            let _ = bot
+                .answer_callback_query(q.id.clone())
+                .text("unknown category")
+                .await;
+        }
     }
     Ok(())
 }
@@ -612,7 +695,24 @@ pub async fn spam(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerRes
 }
 
 pub async fn spamsamples(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
-    let n = repo::ferris_extra2::spam_samples_count(&state.pool, msg.chat.id.0).await?;
+    let chat_id = msg.chat.id.0;
+    let arg = util::args_of(&msg).trim().to_ascii_lowercase();
+    if arg == "list" {
+        let rows = repo::antispam_cfg::samples_list(&state.pool, chat_id, 20).await?;
+        if rows.is_empty() {
+            util::send_t(&bot, &state, &msg, "spamsamples_count", &["0"]).await?;
+            return Ok(());
+        }
+        let mut out = String::from("Spam samples (newest first):\n");
+        for (id, label, text) in rows {
+            let preview: String = text.chars().take(60).collect();
+            out.push_str(&format!("#{id} [{label}] {preview}\n"));
+        }
+        out.push_str("\nRemove one with /forgetspam <id>.");
+        bot.send_message(msg.chat.id, out).await?;
+        return Ok(());
+    }
+    let n = repo::ferris_extra2::spam_samples_count(&state.pool, chat_id).await?;
     util::send_t(&bot, &state, &msg, "spamsamples_count", &[&n.to_string()]).await?;
     Ok(())
 }
@@ -621,7 +721,29 @@ pub async fn forgetspam(bot: Bot, msg: Message, state: BotState, me: Me) -> Hand
     if !util::admin_guard(&bot, &state, &msg, &me, false).await {
         return Ok(());
     }
-    let n = repo::ferris_extra2::spam_samples_clear(&state.pool, msg.chat.id.0).await?;
+    let chat_id = msg.chat.id.0;
+    let arg = util::args_of(&msg).trim().to_string();
+    if !arg.is_empty() {
+        let Ok(id) = arg.parse::<i64>() else {
+            util::send_t(&bot, &state, &msg, "forgetspam_usage", &[]).await?;
+            return Ok(());
+        };
+        let removed = repo::antispam_cfg::sample_delete(&state.pool, chat_id, id).await?;
+        util::send_t(
+            &bot,
+            &state,
+            &msg,
+            if removed {
+                "forgetspam_one_ok"
+            } else {
+                "forgetspam_one_none"
+            },
+            &[&id.to_string()],
+        )
+        .await?;
+        return Ok(());
+    }
+    let n = repo::ferris_extra2::spam_samples_clear(&state.pool, chat_id).await?;
     util::send_t(&bot, &state, &msg, "forgetspam_ok", &[&n.to_string()]).await?;
     Ok(())
 }
@@ -743,14 +865,14 @@ pub async fn on_settings_callback(bot: Bot, q: CallbackQuery, state: BotState) -
         return Ok(());
     };
     let table = match key {
-        "nightmode" => "night_mode_settings",
-        "digest" => "digest_settings",
-        "probation" => "probation_settings",
-        "aispam" => "ai_spam_settings",
-        "spamdb" => "spam_db_settings",
-        "spamfilter" => "spam_filter_settings",
-        "ephemeral" => "ephemeral_settings",
-        _ => return Ok(()),
+        "nightmode" => Some("night_mode_settings"),
+        "digest" => Some("digest_settings"),
+        "probation" => Some("probation_settings"),
+        "aispam" => Some("ai_spam_settings"),
+        "spamdb" => Some("spam_db_settings"),
+        "spamfilter" => Some("spam_filter_settings"),
+        "ephemeral" => Some("ephemeral_settings"),
+        _ => None,
     };
     let Some(m) = q.message.clone() else {
         return Ok(());
@@ -764,8 +886,138 @@ pub async fn on_settings_callback(bot: Bot, q: CallbackQuery, state: BotState) -
             .await;
         return Ok(());
     }
-    let v = repo::ferris_extra2::toggle_enabled(&state.pool, table, chat_id).await?;
+    let v = match table {
+        Some(t) => repo::ferris_extra2::toggle_enabled(&state.pool, t, chat_id).await?,
+        None => match repo::settings_toggle::toggle(&state.pool, chat_id, key).await? {
+            Some(v) => v,
+            None => {
+                let _ = bot
+                    .answer_callback_query(q.id.clone())
+                    .text("unknown setting")
+                    .await;
+                return Ok(());
+            }
+        },
+    };
     let label = format!("{key}: {}", if v { "on" } else { "off" });
     let _ = bot.answer_callback_query(q.id.clone()).text(label).await;
+    Ok(())
+}
+
+fn split_args(args: &str) -> (String, String) {
+    match args.split_once(char::is_whitespace) {
+        Some((a, b)) => (a.trim().to_ascii_lowercase(), b.trim().to_string()),
+        None => (args.trim().to_ascii_lowercase(), String::new()),
+    }
+}
+
+/// `/automod` — link / forward blocking for new members with a domain allowlist.
+pub async fn automod(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerResult {
+    if !util::admin_guard(&bot, &state, &msg, &me, false).await {
+        return Ok(());
+    }
+    let chat_id = msg.chat.id.0;
+    let args = util::args_of(&msg);
+    let (sub, rest) = split_args(&args);
+    let onoff = |v: bool| if v { "on" } else { "off" };
+    match sub.as_str() {
+        "" | "status" => {
+            let cfg = repo::automod::get(&state.pool, chat_id).await?;
+            let (enabled, links, forwards, newonly, days, allow) = match cfg {
+                Some(c) => (
+                    c.enabled,
+                    c.block_links,
+                    c.block_forwards,
+                    c.new_members_only,
+                    c.new_member_days,
+                    c.domain_allowlist,
+                ),
+                None => (false, true, false, true, 7, Vec::new()),
+            };
+            let allow_txt = if allow.is_empty() {
+                "none".to_string()
+            } else {
+                allow.join(", ")
+            };
+            let text = format!(
+                "automod: {}\nblock links: {}\nblock forwards: {}\nnew members only: {} ({} days)\nallowed domains: {allow_txt}",
+                onoff(enabled),
+                onoff(links),
+                onoff(forwards),
+                onoff(newonly),
+                days
+            );
+            bot.send_message(msg.chat.id, text).await?;
+        }
+        "on" | "off" => {
+            let v = sub == "on";
+            repo::automod::set(&state.pool, chat_id, "enabled", v).await?;
+            util::send_t(&bot, &state, &msg, "toggle_ok", &["automod", onoff(v)]).await?;
+        }
+        "links" => {
+            let v = repo::automod::toggle(&state.pool, chat_id, "block_links").await?;
+            util::send_t(&bot, &state, &msg, "toggle_ok", &["block_links", onoff(v)]).await?;
+        }
+        "forwards" => {
+            let v = repo::automod::toggle(&state.pool, chat_id, "block_forwards").await?;
+            util::send_t(
+                &bot,
+                &state,
+                &msg,
+                "toggle_ok",
+                &["block_forwards", onoff(v)],
+            )
+            .await?;
+        }
+        "newonly" => {
+            let v = repo::automod::toggle(&state.pool, chat_id, "new_members_only").await?;
+            util::send_t(
+                &bot,
+                &state,
+                &msg,
+                "toggle_ok",
+                &["new_members_only", onoff(v)],
+            )
+            .await?;
+        }
+        "days" => match rest.trim().parse::<i32>() {
+            Ok(d) if (0..=365).contains(&d) => {
+                repo::automod::set_days(&state.pool, chat_id, d).await?;
+                util::send_t(&bot, &state, &msg, "automod_days", &[&d.to_string()]).await?;
+            }
+            _ => util::send_t(&bot, &state, &msg, "automod_usage", &[]).await?,
+        },
+        "allow" => {
+            let domain = rest.trim().to_lowercase();
+            let domain = domain
+                .trim_start_matches("https://")
+                .trim_start_matches("http://")
+                .trim_start_matches("www.")
+                .split('/')
+                .next()
+                .unwrap_or("")
+                .to_string();
+            if domain.is_empty() || !domain.contains('.') {
+                util::send_t(&bot, &state, &msg, "automod_usage", &[]).await?;
+                return Ok(());
+            }
+            repo::automod::allow_add(&state.pool, chat_id, &domain).await?;
+            util::send_t(&bot, &state, &msg, "automod_allow_add", &[&domain]).await?;
+        }
+        "unallow" => {
+            let domain = rest.trim().to_lowercase();
+            repo::automod::allow_remove(&state.pool, chat_id, &domain).await?;
+            util::send_t(&bot, &state, &msg, "automod_allow_remove", &[&domain]).await?;
+        }
+        "list" => {
+            let allow = repo::automod::allowlist(&state.pool, chat_id).await?;
+            if allow.is_empty() {
+                util::send_t(&bot, &state, &msg, "automod_allow_none", &[]).await?;
+            } else {
+                bot.send_message(msg.chat.id, allow.join("\n")).await?;
+            }
+        }
+        _ => util::send_t(&bot, &state, &msg, "automod_usage", &[]).await?,
+    }
     Ok(())
 }

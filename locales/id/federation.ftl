@@ -43,3 +43,4 @@ fedlog_unset = Log chat federasi dihapus.
 gban_enforced = {$a0} is globally banned: {$a1}
 importfbans_usage = Pemakaian: /importfbans <source_fed_id>
 importfbans_ok = {$a0} ban diimpor ke {$a1}.
+fedban_join = 🚫 {$a0} di-ban federasi dan langsung dikeluarkan. Alasan: {$a1}

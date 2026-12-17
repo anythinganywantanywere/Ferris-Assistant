@@ -19,6 +19,7 @@ pub mod cmd_misc;
 pub mod cmd_mod;
 pub mod cmd_protect;
 pub mod help_catalog;
+pub mod help_id;
 pub mod i18n;
 pub mod state;
 pub mod util;
@@ -129,6 +130,7 @@ pub enum Command {
     ResetGoodbye,
     Welcome,
     Goodbye,
+    WelcomeBtn,
     // protection
     Lock,
     Unlock,
@@ -148,6 +150,7 @@ pub enum Command {
     #[command(alias = "captchaattempts")]
     CaptchaMaxAttempts,
     CaptchaAction,
+    Automod,
     // misc (M8 subset)
     Pin,
     Unpin,
@@ -351,6 +354,13 @@ pub fn schema() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>> {
                     let uid = msg.from.as_ref().map(|u| u.id.0 as i64).unwrap_or(0);
                     if let Ok(Some(ch)) =
                         ferris_db::repo::logchannels::get(&state.pool, msg.chat.id.0).await
+                        && ferris_db::repo::ferris_extra2::log_category_on(
+                            &state.pool,
+                            msg.chat.id.0,
+                            "admin",
+                        )
+                        .await
+                        .unwrap_or(true)
                     {
                         let line = format!("[audit] /{name} by {uid}");
                         let _ = bot.send_message(teloxide::types::ChatId(ch), line).await;
@@ -411,6 +421,7 @@ pub fn schema() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>> {
         .branch(dptree::case![Command::ResetGoodbye].endpoint(cmd_content::resetgoodbye))
         .branch(dptree::case![Command::Welcome].endpoint(cmd_content::welcome))
         .branch(dptree::case![Command::Goodbye].endpoint(cmd_content::goodbye))
+        .branch(dptree::case![Command::WelcomeBtn].endpoint(cmd_content::welcomebtn))
         // protection
         .branch(dptree::case![Command::Lock].endpoint(cmd_protect::lock))
         .branch(dptree::case![Command::Unlock].endpoint(cmd_protect::unlock))
@@ -426,6 +437,7 @@ pub fn schema() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>> {
         .branch(dptree::case![Command::CaptchaTime].endpoint(cmd_misc::captchatime))
         .branch(dptree::case![Command::CaptchaMaxAttempts].endpoint(cmd_misc::captchamaxattempts))
         .branch(dptree::case![Command::CaptchaAction].endpoint(cmd_misc::captchaaction))
+        .branch(dptree::case![Command::Automod].endpoint(cmd_extra2::automod))
         // misc
         .branch(dptree::case![Command::Pin].endpoint(cmd_misc::pin))
         .branch(dptree::case![Command::Unpin].endpoint(cmd_misc::unpin))
@@ -622,6 +634,14 @@ pub fn schema() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>> {
         .filter(|q: CallbackQuery| q.data.as_deref().is_some_and(|d| d.starts_with("setg:")))
         .endpoint(cmd_extra2::on_settings_callback);
 
+    let logcat_cb = Update::filter_callback_query()
+        .filter(|q: CallbackQuery| q.data.as_deref().is_some_and(|d| d.starts_with("logcat:")))
+        .endpoint(cmd_extra2::on_logcat_callback);
+
+    let ham_cb = Update::filter_callback_query()
+        .filter(|q: CallbackQuery| q.data.as_deref().is_some_and(|d| d.starts_with("ham:")))
+        .endpoint(cmd_protect::on_ham_callback);
+
     let help_cb = Update::filter_callback_query()
         .filter(|q: CallbackQuery| {
             q.data
@@ -640,6 +660,8 @@ pub fn schema() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>> {
         .branch(callback)
         .branch(help_cb)
         .branch(settings_cb)
+        .branch(logcat_cb)
+        .branch(ham_cb)
         .branch(run_cb)
 }
 
@@ -673,6 +695,14 @@ mod tests {
             Command::parse("/blacklist", bot),
             Ok(Command::AddBlacklist)
         ));
+        assert!(matches!(
+            Command::parse("/automod", bot),
+            Ok(Command::Automod)
+        ));
+        assert!(matches!(
+            Command::parse("/welcomebtn", bot),
+            Ok(Command::WelcomeBtn)
+        ));
     }
 
     #[test]
@@ -695,6 +725,20 @@ mod tests {
     }
 
     #[test]
+    fn new_feature_strings_render_in_both_locales() {
+        for lang in ["en", "id"] {
+            let alert = i18n::tf(lang, "spam_alert_body", &["1", "Bob", "hi"]);
+            assert!(alert.contains("tg://user?id=1"), "{alert}");
+            assert!(alert.contains("Bob"));
+            assert!(!alert.contains("{$"), "{alert}");
+            let days = i18n::tf(lang, "automod_days", &["7"]);
+            assert!(days.contains('7') && !days.contains("{$"), "{days}");
+            let fed = i18n::tf(lang, "fedban_join", &["Bob", "spam"]);
+            assert!(fed.contains("Bob") && !fed.contains("{$"), "{fed}");
+        }
+    }
+
+    #[test]
     fn search_returns_matching_commands() {
         let hits = help_catalog::search("ban");
         assert!(hits.iter().any(|c| c.name == "ban"));
@@ -710,13 +754,32 @@ mod tests {
     }
 
     #[test]
+    fn every_command_has_indonesian_help() {
+        for c in help_catalog::CATALOG {
+            assert!(
+                help_id::get(c.name).is_some(),
+                "{} is missing an Indonesian description",
+                c.name
+            );
+        }
+        let ban = help_catalog::find("ban").unwrap();
+        assert_eq!(help_catalog::desc("en", ban), ban.desc);
+        assert_ne!(help_catalog::desc("id", ban), ban.desc);
+        assert!(
+            help_catalog::search_lang("id", "mengeluarkan")
+                .iter()
+                .any(|c| c.name == "ban")
+        );
+    }
+
+    #[test]
     fn help_catalog_has_unique_commands() {
         let mut names: Vec<&str> = help_catalog::CATALOG.iter().map(|c| c.name).collect();
         let total = names.len();
         names.sort_unstable();
         names.dedup();
         assert_eq!(total, names.len());
-        assert_eq!(total, 221);
+        assert_eq!(total, 223);
         for c in help_catalog::CATALOG {
             assert!(!c.desc.is_empty(), "{} needs a description", c.name);
             assert!(!c.usage.is_empty(), "{} needs a usage", c.name);

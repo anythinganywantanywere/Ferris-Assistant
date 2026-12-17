@@ -2,7 +2,7 @@
 
 > A Telegram group management bot written in Rust — fast, modular, and self-hosted.
 
-Ferris Assistant is a Telegram group management bot written in Rust — fast, modular, and self-hosted. It runs as a single binary, supports long polling and webhooks, stores data in PostgreSQL, caches Telegram admin lookups in Redis, and ships with a button-driven help menu covering all 221 commands.
+Ferris Assistant is a Telegram group management bot written in Rust — fast, modular, and self-hosted. It runs as a single binary, supports long polling and webhooks, stores data in PostgreSQL, caches Telegram admin lookups in Redis, and ships with a button-driven help menu covering all 223 commands.
 
 [![Rust](https://img.shields.io/badge/Rust-1.100-f74c00?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Teloxide](https://img.shields.io/badge/Teloxide-0.17-4A90D9)](https://github.com/teloxide/teloxide)
@@ -39,11 +39,11 @@ Ferris Assistant is a Telegram group management bot written in Rust — fast, mo
 
 ## Features
 
-- **221 commands in 7 modules** — moderation, content, protection, admin, federation, extra tools, and core
+- **223 commands in 7 modules** — moderation, content, protection, admin, federation, extra tools, and core
 - **Inline help menu** — `/start` or `/help` opens a fully button-driven browser (modules → paginated command list → per-command card with usage, example, and notes). No typing needed to explore.
 - **Moderation** — ban, unban, kick, mute, warn with limits and actions, temp-ban, temp-mute, restrict, silent variants (`sban`, `skick`, `swarn`, `smute`), ban records, log channels
-- **Content tools** — notes, keyword filters, rules, welcome/goodbye messages, sticker blacklist, service-message cleanup
-- **Protection** — permission locks, word blacklist with actions, antiflood, captcha challenge with inline button verification, anti-raid
+- **Content tools** — notes, keyword filters, rules, welcome/goodbye messages (text, photo/video/GIF/file, inline buttons), sticker blacklist, service-message cleanup
+- **Protection** — permission locks, word blacklist with actions, antiflood, captcha challenge with inline button verification, anti-raid, link/forward auto-mod with a domain allowlist
 - **Federation system** — create/join federations, fed bans propagated across chats, fed admins, subscriptions, fed logs
 - **Approvals & join control** — approved users list, captcha for join requests, auto-approve
 - **Extras** — AFK, keyword reactions, connections (PM ↔ chat), user bio/info, approvals, antispam toggles, digest/nightmode/probation settings, timezone, chat photo
@@ -272,14 +272,14 @@ All commands are also listed inside the inline help menu. Counts below match the
 | Module | Commands | Highlights |
 |---|---:|---|
 | 🛡 **Moderation** | 38 | `ban` `unban` `kick` `mute` `warn` `warns` `setwarnlimit` `setwarnmode` `tban` `tmute` `restrict` `dban` `sban` `skick` `dwarn` `setlog` `log` `setwarntime` |
-| 📝 **Content** | 29 | `save` `get` `notes` `filter` `filters` `stop` `setrules` `rules` `setwelcome` `setgoodbye` `blsticker` `cleanservice` `setbio` `info` |
-| 🔒 **Protection** | 23 | `lock` `unlock` `locks` `addblacklist` `blacklists` `setflood` `flood` `captcha` `captchamode` `captchatime` `captchaaction` `antiraid` `raidtime` |
+| 📝 **Content** | 30 | `save` `get` `notes` `filter` `filters` `stop` `setrules` `rules` `setwelcome` `setwelcomebtn` `setgoodbye` `blsticker` `cleanservice` `setbio` `info` |
+| 🔒 **Protection** | 24 | `lock` `unlock` `locks` `addblacklist` `blacklists` `setflood` `flood` `captcha` `captchamode` `captchatime` `captchaaction` `automod` `antiraid` `raidtime` |
 | ⚙️ **Admin** | 36 | `pin` `unpin` `purge` `del` `disable` `enable` `disabled` `adminlist` `invitelink` `setgtitle` `promote` `demote` `title` `admincache` `permissions` `broadcast` |
 | 🌐 **Federation** | 30 | `newfed` `joinfed` `leavefed` `fedinfo` `fban` `unfban` `fbanlist` `gban` `ungban` `fedpromote` `fedsubs` `subfed` `quietfed` |
 | 🧰 **Extra** | 60 | `report` `reports` `afk` `reactions` `connect` `stats` `about` `commands` `approve` `approved` `digest` `nightmode` `probation` `spamfilter` `spamsamples` `timezone` |
 | 🏠 **Core** | 5 | `start` `ping` `id` `help` `lang` |
 
-**Total: 221 commands.** Run `/help` in the group for the interactive, button-based reference.
+**Total: 223 commands.** Run `/help` in the group for the interactive, button-based reference.
 
 ---
 

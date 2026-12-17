@@ -333,6 +333,13 @@ pub static CATALOG: &[CmdInfo] = &[
         example: "/goodbye",
     },
     CmdInfo {
+        name: "welcomebtn",
+        module: "content",
+        desc: "Adds, lists or clears the inline buttons shown under the welcome message.",
+        usage: "/welcomebtn [add <label> | <url> | clear]",
+        example: "/welcomebtn add Rules | https://example.com/rules",
+    },
+    CmdInfo {
         name: "lock",
         module: "protection",
         desc: "Locks a chat permission — media, links, stickers, and more.",
@@ -429,6 +436,13 @@ pub static CATALOG: &[CmdInfo] = &[
         desc: "Chooses what happens when someone fails the captcha.",
         usage: "/captchaaction <kick|ban|mute>",
         example: "/captchaaction nilai",
+    },
+    CmdInfo {
+        name: "automod",
+        module: "protection",
+        desc: "Blocks links and forwards from new members, with a domain allowlist.",
+        usage: "/automod [on|off|links|forwards|newonly|days <n>|allow <domain>|unallow <domain>|list]",
+        example: "/automod allow youtube.com",
     },
     CmdInfo {
         name: "pin",
@@ -1563,6 +1577,16 @@ pub fn find(name: &str) -> Option<&'static CmdInfo> {
     CATALOG.iter().find(|c| c.name == name)
 }
 
+/// Description in `lang`, falling back to the English catalogue copy.
+pub fn desc(lang: &str, c: &'static CmdInfo) -> &'static str {
+    if lang == "id"
+        && let Some(d) = crate::help_id::get(c.name)
+    {
+        return d;
+    }
+    c.desc
+}
+
 pub fn by_module(module: &str) -> Vec<&'static CmdInfo> {
     let mut v: Vec<&'static CmdInfo> = CATALOG.iter().filter(|c| c.module == module).collect();
     v.sort_by(|a, b| a.name.cmp(b.name));
@@ -1571,10 +1595,15 @@ pub fn by_module(module: &str) -> Vec<&'static CmdInfo> {
 
 /// Case-insensitive substring search over command names and descriptions.
 pub fn search(query: &str) -> Vec<&'static CmdInfo> {
+    search_lang("en", query)
+}
+
+/// Search over names and the description in `lang`.
+pub fn search_lang(lang: &str, query: &str) -> Vec<&'static CmdInfo> {
     let q = query.to_lowercase();
     CATALOG
         .iter()
-        .filter(|c| c.name.contains(&q) || c.desc.to_lowercase().contains(&q))
+        .filter(|c| c.name.contains(&q) || desc(lang, c).to_lowercase().contains(&q))
         .take(8)
         .collect()
 }

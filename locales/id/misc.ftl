@@ -77,3 +77,15 @@ web_usage = Pemakaian: {$a0}
 web_none = Tidak ada hasil.
 web_error = Pencarian gagal. Coba lagi nanti.
 zombies_none = Tidak ada user tidak aktif.
+spam_alert_title = 🚫 Spam dihapus ({$a0})
+spam_alert_body = Dari: <a href="tg://user?id={$a0}">{$a1}</a>
+    <blockquote>{$a2}</blockquote>
+spam_btn_ham = Bukan spam
+spam_btn_dismiss = Abaikan
+spam_alert_expired = Peringatan ini sudah kedaluwarsa.
+spam_alert_dismissed = Peringatan diabaikan.
+spam_marked_ham = Ditandai bukan spam — filter belajar dari pesan ini.
+logcat_unknown = Kategori log tidak dikenal. Pilihan: settings, admin, user, automated, reports, other, warns.
+forgetspam_usage = Pemakaian: /forgetspam [id] — tanpa id semua sampel dihapus.
+forgetspam_one_ok = Sampel #{$a0} dihapus.
+forgetspam_one_none = Tidak ada sampel #{$a0} di chat ini.

@@ -43,3 +43,4 @@ fedlog_unset = Federation log chat cleared.
 gban_enforced = {$a0} is globally banned: {$a1}
 importfbans_usage = Usage: /importfbans <source_fed_id>
 importfbans_ok = Imported {$a0} bans into {$a1}.
+fedban_join = 🚫 {$a0} is federation-banned and was removed. Reason: {$a1}

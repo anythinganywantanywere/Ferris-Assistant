@@ -624,6 +624,7 @@ dependencies = [
 name = "ferris-bot"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "chrono",
  "ferris-cache",
  "ferris-core",

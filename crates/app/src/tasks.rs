@@ -19,6 +19,7 @@ pub fn spawn(bot: Bot, pool: PgPool) {
                     .await
                     .unwrap_or(false);
                 if got {
+                    let _ = repo::spam_alerts::purge(&pool, 7).await;
                     night_mode(&pool).await;
                     digest(&bot, &pool).await;
                     recurring(&bot, &pool).await;

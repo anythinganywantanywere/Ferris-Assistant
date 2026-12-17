@@ -1016,32 +1016,86 @@ pub async fn settings(bot: Bot, msg: Message, state: BotState) -> HandlerResult 
         })
         .unwrap_or((false, false));
     let (svc, blue) = repo::ferris::cleaner_get(&state.pool, cid).await?;
-    let text = format!(
-        "language: {lang}\nwarn_limit: {warn_limit}\nwarn_mode: {warn_mode}\ncaptcha: {captcha}\nflood_limit: {flood}\nlocks: {locks}\nnotes: {notes}\nfilters: {filters}\nwelcome: {welcome}\ngoodbye: {goodbye}\ncleanservice: {svc}\ncleanbluetext: {blue}\n\nTap a switch to toggle it:"
-    );
-    let toggles = [
-        ("nightmode", "nightmode"),
-        ("digest", "digest"),
-        ("probation", "probation"),
-        ("aispam", "aispam"),
-        ("spamdb", "spamdb"),
-        ("spamfilter", "spamfilter"),
-        ("ephemeral", "ephemeral"),
+    let mut lines = vec![
+        format!("language: {lang}"),
+        format!("warn_limit: {warn_limit}"),
+        format!("warn_mode: {warn_mode}"),
+        format!("captcha: {captcha}"),
+        format!("flood_limit: {flood}"),
+        format!("locks: {locks}"),
+        format!("notes: {notes}"),
+        format!("filters: {filters}"),
+        format!("welcome: {welcome}"),
+        format!("goodbye: {goodbye}"),
+        format!("cleanservice: {svc}"),
+        format!("cleanbluetext: {blue}"),
+        String::new(),
+        "Toggles:".to_string(),
     ];
-    let rows: Vec<Vec<teloxide::types::InlineKeyboardButton>> = toggles
-        .chunks(2)
-        .map(|c| {
-            c.iter()
-                .map(|(k, _)| {
-                    teloxide::types::InlineKeyboardButton::callback(*k, format!("setg:{k}"))
-                })
-                .collect()
-        })
-        .collect();
+    let mut rows: Vec<Vec<teloxide::types::InlineKeyboardButton>> = Vec::new();
+    let mut cur: Vec<teloxide::types::InlineKeyboardButton> = Vec::new();
+    for key in SETTING_KEYS {
+        let v = setting_state(&state, cid, key).await;
+        lines.push(format!("{}: {}", key, if v { "on" } else { "off" }));
+        cur.push(teloxide::types::InlineKeyboardButton::callback(
+            format!("{} {key}", if v { "✅" } else { "❌" }),
+            format!("setg:{key}"),
+        ));
+        if cur.len() == 2 {
+            rows.push(std::mem::take(&mut cur));
+        }
+    }
+    if !cur.is_empty() {
+        rows.push(cur);
+    }
+    let text = lines.join("\n");
     bot.send_message(msg.chat.id, text)
         .reply_markup(teloxide::types::InlineKeyboardMarkup::new(rows))
         .await?;
     Ok(())
+}
+
+/// Switches shown by `/settings`; every one of them is honoured by a watcher.
+const SETTING_KEYS: &[&str] = &[
+    "welcome",
+    "goodbye",
+    "captcha",
+    "cleanservice",
+    "cleanbluetext",
+    "antichannelpin",
+    "cleanlinked",
+    "privaterules",
+    "autoapprove",
+    "cleanwelcome",
+    "cleangoodbye",
+    "ephemeral",
+    "nightmode",
+    "digest",
+    "probation",
+    "aispam",
+    "spamdb",
+    "spamfilter",
+];
+
+/// Current value of one `/settings` switch.
+async fn setting_state(state: &BotState, chat_id: i64, key: &str) -> bool {
+    let table = match key {
+        "nightmode" => Some("night_mode_settings"),
+        "digest" => Some("digest_settings"),
+        "probation" => Some("probation_settings"),
+        "aispam" => Some("ai_spam_settings"),
+        "spamdb" => Some("spam_db_settings"),
+        "spamfilter" => Some("spam_filter_settings"),
+        _ => None,
+    };
+    match table {
+        Some(t) => repo::ferris_extra2::enabled_state(&state.pool, t, chat_id)
+            .await
+            .unwrap_or(false),
+        None => repo::settings_toggle::read(&state.pool, chat_id, key)
+            .await
+            .unwrap_or(false),
+    }
 }
 
 pub async fn export(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerResult {

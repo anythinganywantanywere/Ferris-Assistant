@@ -2,7 +2,7 @@
 
 use ferris_db::repo;
 use teloxide::prelude::*;
-use teloxide::types::Me;
+use teloxide::types::{FileId, InlineKeyboardButton, InlineKeyboardMarkup, InputFile, Me};
 
 use crate::HandlerResult;
 use crate::state::BotState;
@@ -12,6 +12,128 @@ fn split_first(args: &str) -> (String, String) {
     match args.split_once(char::is_whitespace) {
         Some((a, b)) => (a.trim().to_string(), b.trim().to_string()),
         None => (args.trim().to_string(), String::new()),
+    }
+}
+
+/// Media attached to a message: (file_id, kind).
+fn media_of(m: &Message) -> Option<(String, &'static str)> {
+    if let Some(p) = m.photo() {
+        return p.last().map(|s| (s.file.id.0.clone(), "photo"));
+    }
+    if let Some(v) = m.video() {
+        return Some((v.file.id.0.clone(), "video"));
+    }
+    if let Some(a) = m.animation() {
+        return Some((a.file.id.0.clone(), "animation"));
+    }
+    if let Some(d) = m.document() {
+        return Some((d.file.id.0.clone(), "document"));
+    }
+    None
+}
+
+fn button_from(v: &serde_json::Value) -> Option<InlineKeyboardButton> {
+    let text = v.get("text")?.as_str()?.to_string();
+    if let Some(url) = v.get("url").and_then(|u| u.as_str()) {
+        return Some(InlineKeyboardButton::url(text, url.parse().ok()?));
+    }
+    None
+}
+
+/// Build an inline keyboard from a greeting's `*_btns` jsonb value. Accepts a
+/// flat list of `{text,url}` objects (two per row) or an array of rows.
+pub fn greeting_buttons(btns: Option<&serde_json::Value>) -> Option<InlineKeyboardMarkup> {
+    let arr = btns?.as_array()?;
+    let mut rows: Vec<Vec<InlineKeyboardButton>> = Vec::new();
+    if arr.iter().all(|v| v.is_array()) {
+        for row in arr {
+            let buttons: Vec<InlineKeyboardButton> = row
+                .as_array()
+                .map(|r| r.iter().filter_map(button_from).collect())
+                .unwrap_or_default();
+            if !buttons.is_empty() {
+                rows.push(buttons);
+            }
+        }
+    } else {
+        let mut cur: Vec<InlineKeyboardButton> = Vec::new();
+        for b in arr {
+            if let Some(btn) = button_from(b) {
+                cur.push(btn);
+                if cur.len() == 2 {
+                    rows.push(std::mem::take(&mut cur));
+                }
+            }
+        }
+        if !cur.is_empty() {
+            rows.push(cur);
+        }
+    }
+    if rows.is_empty() {
+        None
+    } else {
+        Some(InlineKeyboardMarkup::new(rows))
+    }
+}
+
+/// Send a greeting (text, optional media, optional inline keyboard).
+pub async fn send_greeting(
+    bot: &Bot,
+    chat_id: ChatId,
+    text: &str,
+    file_id: Option<&str>,
+    media_type: Option<i64>,
+    btns: Option<&serde_json::Value>,
+) -> Result<Message, teloxide::RequestError> {
+    let kb = greeting_buttons(btns);
+    match (file_id, media_type) {
+        (Some(fid), Some(1)) => {
+            let mut req = bot.send_photo(chat_id, InputFile::file_id(FileId(fid.to_string())));
+            if !text.is_empty() {
+                req = req.caption(text);
+            }
+            if let Some(k) = kb {
+                req = req.reply_markup(k);
+            }
+            req.await
+        }
+        (Some(fid), Some(2)) => {
+            let mut req = bot.send_video(chat_id, InputFile::file_id(FileId(fid.to_string())));
+            if !text.is_empty() {
+                req = req.caption(text);
+            }
+            if let Some(k) = kb {
+                req = req.reply_markup(k);
+            }
+            req.await
+        }
+        (Some(fid), Some(3)) => {
+            let mut req = bot.send_animation(chat_id, InputFile::file_id(FileId(fid.to_string())));
+            if !text.is_empty() {
+                req = req.caption(text);
+            }
+            if let Some(k) = kb {
+                req = req.reply_markup(k);
+            }
+            req.await
+        }
+        (Some(fid), Some(_)) => {
+            let mut req = bot.send_document(chat_id, InputFile::file_id(FileId(fid.to_string())));
+            if !text.is_empty() {
+                req = req.caption(text);
+            }
+            if let Some(k) = kb {
+                req = req.reply_markup(k);
+            }
+            req.await
+        }
+        _ => {
+            let mut req = bot.send_message(chat_id, text);
+            if let Some(k) = kb {
+                req = req.reply_markup(k);
+            }
+            req.await
+        }
     }
 }
 
@@ -236,12 +358,22 @@ pub async fn setwelcome(bot: Bot, msg: Message, state: BotState, me: Me) -> Hand
     if !util::admin_guard(&bot, &state, &msg, &me, false).await {
         return Ok(());
     }
+    let chat_id = msg.chat.id.0;
     let text = util::args_of(&msg);
+    let media = msg.reply_to_message().and_then(media_of);
+    if let Some((file_id, kind)) = media {
+        repo::greetings::set_media(&state.pool, chat_id, "welcome", &file_id, kind).await?;
+        if !text.is_empty() {
+            repo::greetings::set_welcome(&state.pool, chat_id, &text).await?;
+        }
+        util::send_t(&bot, &state, &msg, "welcome_media_set", &[kind]).await?;
+        return Ok(());
+    }
     if text.is_empty() {
         util::send_t(&bot, &state, &msg, "greeting_usage", &[]).await?;
         return Ok(());
     }
-    repo::greetings::set_welcome(&state.pool, msg.chat.id.0, &text).await?;
+    repo::greetings::set_welcome(&state.pool, chat_id, &text).await?;
     util::send_t(&bot, &state, &msg, "welcome_set", &[]).await?;
     Ok(())
 }
@@ -251,6 +383,7 @@ pub async fn resetwelcome(bot: Bot, msg: Message, state: BotState, me: Me) -> Ha
         return Ok(());
     }
     repo::greetings::reset_welcome(&state.pool, msg.chat.id.0).await?;
+    repo::greetings::clear_media(&state.pool, msg.chat.id.0, "welcome").await?;
     util::send_t(&bot, &state, &msg, "welcome_reset", &[]).await?;
     Ok(())
 }
@@ -259,12 +392,22 @@ pub async fn setgoodbye(bot: Bot, msg: Message, state: BotState, me: Me) -> Hand
     if !util::admin_guard(&bot, &state, &msg, &me, false).await {
         return Ok(());
     }
+    let chat_id = msg.chat.id.0;
     let text = util::args_of(&msg);
+    let media = msg.reply_to_message().and_then(media_of);
+    if let Some((file_id, kind)) = media {
+        repo::greetings::set_media(&state.pool, chat_id, "goodbye", &file_id, kind).await?;
+        if !text.is_empty() {
+            repo::greetings::set_goodbye(&state.pool, chat_id, &text).await?;
+        }
+        util::send_t(&bot, &state, &msg, "goodbye_media_set", &[kind]).await?;
+        return Ok(());
+    }
     if text.is_empty() {
         util::send_t(&bot, &state, &msg, "greeting_usage", &[]).await?;
         return Ok(());
     }
-    repo::greetings::set_goodbye(&state.pool, msg.chat.id.0, &text).await?;
+    repo::greetings::set_goodbye(&state.pool, chat_id, &text).await?;
     util::send_t(&bot, &state, &msg, "goodbye_set", &[]).await?;
     Ok(())
 }
@@ -274,7 +417,126 @@ pub async fn resetgoodbye(bot: Bot, msg: Message, state: BotState, me: Me) -> Ha
         return Ok(());
     }
     repo::greetings::reset_goodbye(&state.pool, msg.chat.id.0).await?;
+    repo::greetings::clear_media(&state.pool, msg.chat.id.0, "goodbye").await?;
     util::send_t(&bot, &state, &msg, "goodbye_reset", &[]).await?;
+    Ok(())
+}
+
+/// `/welcomebtn [add <label> | <url> | clear]` — inline buttons on the welcome.
+pub async fn welcomebtn(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerResult {
+    if !util::admin_guard(&bot, &state, &msg, &me, false).await {
+        return Ok(());
+    }
+    let chat_id = msg.chat.id.0;
+    let g = repo::greetings::get(&state.pool, chat_id).await?;
+    let current: Vec<serde_json::Value> = g
+        .as_ref()
+        .and_then(|g| g.welcome_btns.as_ref())
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let args = util::args_of(&msg);
+    let (sub, rest) = split_first(&args);
+    match sub.to_ascii_lowercase().as_str() {
+        "" | "list" => {
+            if current.is_empty() {
+                util::send_t(&bot, &state, &msg, "welcomebtn_none", &[]).await?;
+            } else {
+                let lines: Vec<String> = current
+                    .iter()
+                    .map(|b| {
+                        format!(
+                            "• {} → {}",
+                            b.get("text").and_then(|t| t.as_str()).unwrap_or("?"),
+                            b.get("url").and_then(|u| u.as_str()).unwrap_or("?")
+                        )
+                    })
+                    .collect();
+                bot.send_message(msg.chat.id, lines.join("\n")).await?;
+            }
+        }
+        "clear" => {
+            repo::greetings::set_buttons(&state.pool, chat_id, "welcome", &serde_json::json!([]))
+                .await?;
+            util::send_t(&bot, &state, &msg, "welcomebtn_cleared", &[]).await?;
+        }
+        "add" => {
+            let Some((label, url)) = rest.split_once('|') else {
+                util::send_t(&bot, &state, &msg, "welcomebtn_usage", &[]).await?;
+                return Ok(());
+            };
+            let label = label.trim();
+            let url = url.trim();
+            if label.is_empty() || !(url.starts_with("https://") || url.starts_with("http://")) {
+                util::send_t(&bot, &state, &msg, "welcomebtn_usage", &[]).await?;
+                return Ok(());
+            }
+            if current.len() >= 8 {
+                util::send_t(&bot, &state, &msg, "welcomebtn_full", &[]).await?;
+                return Ok(());
+            }
+            let mut next = current;
+            next.push(serde_json::json!({"text": label, "url": url}));
+            repo::greetings::set_buttons(&state.pool, chat_id, "welcome", &serde_json::json!(next))
+                .await?;
+            util::send_t(&bot, &state, &msg, "welcomebtn_added", &[label]).await?;
+        }
+        _ => util::send_t(&bot, &state, &msg, "welcomebtn_usage", &[]).await?,
+    }
+    Ok(())
+}
+
+/// Send the welcome configured for this chat (text, media, buttons).
+pub async fn deliver_welcome(
+    bot: &Bot,
+    state: &BotState,
+    msg: &Message,
+    g: &repo::greetings::Greeting,
+) -> HandlerResult {
+    let chat_id = msg.chat.id.0;
+    let chat_title = util::esc(msg.chat.title().unwrap_or(""));
+    let member_name = msg
+        .new_chat_members()
+        .and_then(|v| v.first())
+        .map(|u| util::esc(&u.first_name))
+        .unwrap_or_default();
+    let raw = g.welcome_text.clone().unwrap_or_default();
+    if raw.trim().is_empty() && g.welcome_file_id.is_none() {
+        return Ok(());
+    }
+    let text = raw
+        .replace("{chat}", &chat_title)
+        .replace("{name}", &member_name)
+        .replace("{user}", &member_name);
+    let sent = send_greeting(
+        bot,
+        msg.chat.id,
+        &text,
+        g.welcome_file_id.as_deref(),
+        g.welcome_type,
+        g.welcome_btns.as_ref(),
+    )
+    .await?;
+    if repo::features_extra::greeting_flag(&state.pool, chat_id, "welcome_clean_old")
+        .await
+        .unwrap_or(false)
+    {
+        if let Ok(Some(old)) =
+            repo::features_extra::greeting_last_msg(&state.pool, chat_id, "welcome").await
+            && old != sent.id.0 as i64
+        {
+            let _ = bot
+                .delete_message(msg.chat.id, teloxide::types::MessageId(old as i32))
+                .await;
+        }
+        let _ = repo::features_extra::greeting_set_last_msg(
+            &state.pool,
+            chat_id,
+            "welcome",
+            sent.id.0 as i64,
+        )
+        .await;
+    }
     Ok(())
 }
 
@@ -283,11 +545,8 @@ pub async fn on_join(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
     let chat_id = msg.chat.id.0;
     if let Ok(Some(g)) = repo::greetings::get(&state.pool, chat_id).await
         && g.welcome_enabled.unwrap_or(false)
-        && let Some(text) = g.welcome_text.filter(|s| !s.trim().is_empty())
     {
-        let chat_title = util::esc(msg.chat.title().unwrap_or(""));
-        let text = text.replace("{chat}", &chat_title);
-        bot.send_message(msg.chat.id, text).await?;
+        deliver_welcome(&bot, &state, &msg, &g).await?;
     }
     Ok(())
 }
@@ -301,14 +560,31 @@ pub async fn on_leave(bot: Bot, msg: Message, state: BotState) -> HandlerResult 
     }
     if let Ok(Some(g)) = repo::greetings::get(&state.pool, chat_id).await
         && g.goodbye_enabled.unwrap_or(false)
-        && let Some(text) = g.goodbye_text.filter(|s| !s.trim().is_empty())
+        && (g
+            .goodbye_text
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+            || g.goodbye_file_id.is_some())
     {
         let name = msg
             .left_chat_member()
             .map(|u| util::esc(&u.first_name))
             .unwrap_or_default();
-        let text = text.replace("{name}", &name);
-        let sent = bot.send_message(msg.chat.id, text).await?;
+        let text = g
+            .goodbye_text
+            .clone()
+            .unwrap_or_default()
+            .replace("{name}", &name)
+            .replace("{user}", &name);
+        let sent = send_greeting(
+            &bot,
+            msg.chat.id,
+            &text,
+            g.goodbye_file_id.as_deref(),
+            g.goodbye_type,
+            g.goodbye_btns.as_ref(),
+        )
+        .await?;
         if repo::features_extra::greeting_flag(&state.pool, chat_id, "goodbye_clean_old")
             .await
             .unwrap_or(false)
