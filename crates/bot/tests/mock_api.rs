@@ -779,3 +779,107 @@ async fn ham_ban_button_bans_the_sender() {
             .is_none()
     );
 }
+
+fn admin_message_json(chat_id: i64, id: i64, text: &str) -> Value {
+    json!({
+        "message_id": id,
+        "date": 1_700_000_000,
+        "chat": chat_json(chat_id),
+        "from": user_json(ADMIN_ID, "Admin"),
+        "text": text
+    })
+}
+
+#[tokio::test]
+async fn nightmode_command_sets_window_and_locks() {
+    let chat_id = BASE_CHAT_ID - 20;
+    let Some((bot, state, calls)) = setup(chat_id).await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    let update: Message = serde_json::from_value(admin_message_json(
+        chat_id,
+        50,
+        "/nightmode 22:00 06:00 links,stickers",
+    ))
+    .unwrap();
+    let me: teloxide::types::Me = serde_json::from_value(me_json()).unwrap();
+    ferris_bot::cmd_extra2::nightmode(bot, update, state.clone(), me)
+        .await
+        .unwrap();
+    let (on, start, end, locks) = repo::night_mode::get(&state.pool, chat_id)
+        .await
+        .unwrap()
+        .expect("row");
+    assert!(on);
+    assert_eq!((start, end, locks.as_str()), (1320, 360, "links,stickers"));
+    let sent = calls_named(&calls, "sendmessage");
+    assert!(
+        sent.iter().any(|m| m
+            .get("text")
+            .and_then(|t| t.as_str())
+            .is_some_and(|t| t.contains("Night mode"))),
+        "{sent:?}"
+    );
+}
+
+#[tokio::test]
+async fn welcomebtn_add_and_remove_roundtrip() {
+    let chat_id = BASE_CHAT_ID - 21;
+    let Some((bot, state, _calls)) = setup(chat_id).await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    let me: teloxide::types::Me = serde_json::from_value(me_json()).unwrap();
+    let add: Message = serde_json::from_value(admin_message_json(
+        chat_id,
+        51,
+        "/welcomebtn add Rules | https://example.com/rules",
+    ))
+    .unwrap();
+    ferris_bot::cmd_content::welcomebtn(bot.clone(), add, state.clone(), me.clone())
+        .await
+        .unwrap();
+    let g = repo::greetings::get(&state.pool, chat_id)
+        .await
+        .unwrap()
+        .expect("greeting row");
+    let btns = g.welcome_btns.unwrap();
+    assert_eq!(btns.as_array().unwrap().len(), 1);
+
+    let del: Message =
+        serde_json::from_value(admin_message_json(chat_id, 52, "/welcomebtn remove 1")).unwrap();
+    ferris_bot::cmd_content::welcomebtn(bot, del, state.clone(), me)
+        .await
+        .unwrap();
+    let g = repo::greetings::get(&state.pool, chat_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(g.welcome_btns.unwrap().as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn digest_command_sets_log_destination() {
+    let chat_id = BASE_CHAT_ID - 22;
+    let Some((bot, state, _calls)) = setup(chat_id).await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    let me: teloxide::types::Me = serde_json::from_value(me_json()).unwrap();
+    let on: Message =
+        serde_json::from_value(admin_message_json(chat_id, 53, "/digest on")).unwrap();
+    ferris_bot::cmd_extra2::digest(bot.clone(), on, state.clone(), me.clone())
+        .await
+        .unwrap();
+    let log: Message =
+        serde_json::from_value(admin_message_json(chat_id, 54, "/digest log")).unwrap();
+    ferris_bot::cmd_extra2::digest(bot, log, state.clone(), me)
+        .await
+        .unwrap();
+    let (enabled, dest) = repo::ferris_extra2::digest_get(&state.pool, chat_id)
+        .await
+        .unwrap();
+    assert!(enabled);
+    assert_eq!(dest, "log");
+}
