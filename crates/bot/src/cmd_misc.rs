@@ -2,7 +2,9 @@
 
 use ferris_db::repo;
 use teloxide::prelude::*;
-use teloxide::types::{ChatId, Me, MessageId};
+use teloxide::types::{
+    ChatId, InlineKeyboardButton, InlineKeyboardMarkup, Me, MessageId, ParseMode,
+};
 
 use crate::HandlerResult;
 use crate::state::BotState;
@@ -31,6 +33,7 @@ pub async fn unpin(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerRe
         .message_id(target)
         .await?;
     let _ = repo::pins::remove(&state.pool, msg.chat.id.0, target.0 as i64).await;
+    let _ = repo::permapins::remove(&state.pool, msg.chat.id.0, target.0 as i64).await;
     util::send_t(&bot, &state, &msg, "unpin_ok", &[]).await?;
     Ok(())
 }
@@ -178,13 +181,91 @@ pub async fn report(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
     util::send_t(&bot, &state, &msg, "report_sent", &[&id_s]).await?;
     if let Ok(Some(channel)) = repo::logchannels::get(&state.pool, msg.chat.id.0).await {
         let text = format!(
-            "Report #{id}: user {} ({}) reason: {} snippet: {}",
+            "Report #{id}: user {} (<a href=\"tg://user?id={}\">{}</a>) reason: {} snippet: {}",
+            target.id.0,
             target.id.0,
             util::esc(&target.first_name),
             util::esc(&reason),
             util::esc(&snippet)
         );
-        let _ = bot.send_message(ChatId(channel), text).await;
+        let kb = InlineKeyboardMarkup::new(vec![vec![
+            InlineKeyboardButton::callback("Ban", format!("rep:ban:{id}")),
+            InlineKeyboardButton::callback("Kick", format!("rep:kick:{id}")),
+            InlineKeyboardButton::callback("Dismiss", format!("rep:dismiss:{id}")),
+        ]]);
+        let _ = bot
+            .send_message(ChatId(channel), text)
+            .parse_mode(ParseMode::Html)
+            .reply_markup(kb)
+            .await;
+    }
+    Ok(())
+}
+
+/// Callback `rep:<ban|kick|dismiss>:<id>` from the report card in the log channel.
+pub async fn on_report_callback(bot: Bot, q: CallbackQuery, state: BotState) -> HandlerResult {
+    crate::CALLBACKS_TOTAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let Some(data) = q.data.as_deref() else {
+        return Ok(());
+    };
+    let parts: Vec<&str> = data.split(':').collect();
+    if parts.len() != 3 || parts[0] != "rep" {
+        return Ok(());
+    }
+    let action = parts[1];
+    let Ok(id) = parts[2].parse::<i64>() else {
+        return Ok(());
+    };
+    let Some((chat_id, uid, status)) = repo::reports::get(&state.pool, id).await? else {
+        let _ = bot
+            .answer_callback_query(q.id.clone())
+            .text("Report not found.")
+            .await;
+        return Ok(());
+    };
+    let clicker = q.from.id.0 as i64;
+    if !util::is_admin(&bot, &state, chat_id, clicker).await {
+        let _ = bot
+            .answer_callback_query(q.id.clone())
+            .text("admin only")
+            .await;
+        return Ok(());
+    }
+    if status != "open" {
+        let _ = bot
+            .answer_callback_query(q.id.clone())
+            .text(format!("already {status}"))
+            .await;
+        return Ok(());
+    }
+    let (done, label) = match action {
+        "ban" => {
+            let _ = bot
+                .ban_chat_member(ChatId(chat_id), UserId(uid as u64))
+                .send()
+                .await;
+            ("banned", "Banned")
+        }
+        "kick" => {
+            let _ = bot
+                .ban_chat_member(ChatId(chat_id), UserId(uid as u64))
+                .send()
+                .await;
+            let _ = bot
+                .unban_chat_member(ChatId(chat_id), UserId(uid as u64))
+                .send()
+                .await;
+            ("kicked", "Kicked")
+        }
+        "dismiss" => ("dismissed", "Dismissed"),
+        _ => return Ok(()),
+    };
+    repo::reports::set_status(&state.pool, id, done).await?;
+    let _ = bot.answer_callback_query(q.id.clone()).text(label).await;
+    if let Some(m) = q.message {
+        let _ = bot
+            .edit_message_text(m.chat().id, m.id(), format!("Report #{id}: {label}"))
+            .await;
     }
     Ok(())
 }
@@ -333,5 +414,24 @@ pub async fn captchaaction(bot: Bot, msg: Message, state: BotState, me: Me) -> H
     }
     repo::captcha_cfg::set_action(&state.pool, msg.chat.id.0, &action).await?;
     util::send_t(&bot, &state, &msg, "cap_setting_ok", &["action", &action]).await?;
+    Ok(())
+}
+
+/// Watcher for pin changes: keep `/permapin` messages pinned.
+pub async fn on_pin_change(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
+    let chat_id = msg.chat.id.0;
+    let Some(pinned) = msg.pinned_message() else {
+        return Ok(());
+    };
+    let pinned_id = pinned.id().0 as i64;
+    let list = repo::permapins::list(&state.pool, chat_id).await?;
+    if list.is_empty() || list.contains(&pinned_id) {
+        return Ok(());
+    }
+    // Someone pinned another message: put the permanent pin back on top.
+    let keep = list[0];
+    let _ = bot
+        .pin_chat_message(msg.chat.id, MessageId(keep as i32))
+        .await;
     Ok(())
 }

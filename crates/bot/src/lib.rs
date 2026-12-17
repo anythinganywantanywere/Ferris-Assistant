@@ -9,6 +9,7 @@ use teloxide::types::CallbackQuery;
 use teloxide::utils::command::BotCommands;
 
 pub mod antispam;
+pub mod cmd_community;
 pub mod cmd_content;
 pub mod cmd_core;
 pub mod cmd_extra;
@@ -18,9 +19,12 @@ pub mod cmd_ferris;
 pub mod cmd_misc;
 pub mod cmd_mod;
 pub mod cmd_protect;
+pub mod cmd_settings;
 pub mod help_catalog;
 pub mod help_id;
 pub mod i18n;
+pub mod msglog;
+pub mod setup;
 pub mod state;
 pub mod stats;
 pub mod util;
@@ -250,6 +254,12 @@ pub enum Command {
     Tr,
     Zombies,
     Runs,
+    Top,
+    Rank,
+    Poll,
+    PurgeUser,
+    Greet,
+    Backup,
     Anonadmin,
     Importfbans,
     PrivateRules,
@@ -546,6 +556,12 @@ pub fn schema() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>> {
         .branch(dptree::case![Command::Tr].endpoint(cmd_extra::tr))
         .branch(dptree::case![Command::Zombies].endpoint(cmd_extra::zombies))
         .branch(dptree::case![Command::Runs].endpoint(cmd_extra::runs))
+        .branch(dptree::case![Command::Top].endpoint(cmd_community::top))
+        .branch(dptree::case![Command::Rank].endpoint(cmd_community::rank))
+        .branch(dptree::case![Command::Poll].endpoint(cmd_community::poll))
+        .branch(dptree::case![Command::PurgeUser].endpoint(cmd_community::purgeuser))
+        .branch(dptree::case![Command::Greet].endpoint(cmd_community::greet))
+        .branch(dptree::case![Command::Backup].endpoint(cmd_community::backup))
         .branch(dptree::case![Command::Anonadmin].endpoint(cmd_extra2::anonadmin))
         .branch(dptree::case![Command::Importfbans].endpoint(cmd_extra2::importfbans))
         .branch(dptree::case![Command::PrivateRules].endpoint(cmd_extra2::privaterules))
@@ -616,6 +632,10 @@ pub fn schema() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>> {
         .filter(|msg: Message| msg.left_chat_member().is_some())
         .endpoint(cmd_content::on_leave);
 
+    let pin_change = Update::filter_message()
+        .filter(|msg: Message| msg.pinned_message().is_some())
+        .endpoint(cmd_misc::on_pin_change);
+
     let sticker = Update::filter_message()
         .filter(|msg: Message| msg.sticker().is_some())
         .endpoint(cmd_protect::on_sticker);
@@ -625,8 +645,14 @@ pub fn schema() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>> {
         .endpoint(cmd_protect::on_text);
 
     let callback = Update::filter_callback_query()
-        .filter(|q: CallbackQuery| q.data.as_deref().is_some_and(|d| d.starts_with("captcha:")))
+        .filter(|q: CallbackQuery| {
+            q.data
+                .as_deref()
+                .is_some_and(|d| d.starts_with("captcha:") || d.starts_with("captchare:"))
+        })
         .endpoint(cmd_protect::on_captcha_callback);
+
+    let inline = Update::filter_inline_query().endpoint(cmd_core::on_inline_query);
 
     let run_cb = Update::filter_callback_query()
         .filter(|q: CallbackQuery| q.data.as_deref().is_some_and(|d| d.starts_with("run:")))
@@ -644,6 +670,10 @@ pub fn schema() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>> {
         .filter(|q: CallbackQuery| q.data.as_deref().is_some_and(|d| d.starts_with("ham:")))
         .endpoint(cmd_protect::on_ham_callback);
 
+    let report_cb = Update::filter_callback_query()
+        .filter(|q: CallbackQuery| q.data.as_deref().is_some_and(|d| d.starts_with("rep:")))
+        .endpoint(cmd_misc::on_report_callback);
+
     let help_cb = Update::filter_callback_query()
         .filter(|q: CallbackQuery| {
             q.data
@@ -657,6 +687,7 @@ pub fn schema() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>> {
         .branch(join_req)
         .branch(join)
         .branch(leave)
+        .branch(pin_change)
         .branch(sticker)
         .branch(text)
         .branch(callback)
@@ -664,6 +695,8 @@ pub fn schema() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>> {
         .branch(settings_cb)
         .branch(logcat_cb)
         .branch(ham_cb)
+        .branch(report_cb)
+        .branch(inline)
         .branch(run_cb)
 }
 
@@ -672,6 +705,7 @@ pub fn cleanup_caches() {
     crate::antispam::cleanup_maps();
     crate::cmd_protect::cleanup_maps();
     crate::stats::cleanup();
+    crate::msglog::cleanup();
     if let Ok(mut m) = cmd_last_seen().lock() {
         m.retain(|_, t| t.elapsed() < std::time::Duration::from_secs(60));
     }
@@ -782,7 +816,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(total, names.len());
-        assert_eq!(total, 223);
+        assert_eq!(total, 229);
         for c in help_catalog::CATALOG {
             assert!(!c.desc.is_empty(), "{} needs a description", c.name);
             assert!(!c.usage.is_empty(), "{} needs a usage", c.name);

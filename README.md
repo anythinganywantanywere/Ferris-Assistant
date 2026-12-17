@@ -2,7 +2,7 @@
 
 > A Telegram group management bot written in Rust — fast, modular, and self-hosted.
 
-Ferris Assistant is a Telegram group management bot written in Rust — fast, modular, and self-hosted. It runs as a single binary, supports long polling and webhooks, stores data in PostgreSQL, caches Telegram admin lookups in Redis, and ships with a button-driven help menu covering all 223 commands.
+Ferris Assistant is a Telegram group management bot written in Rust — fast, modular, and self-hosted. It runs as a single binary, supports long polling and webhooks, stores data in PostgreSQL, caches Telegram admin lookups in Redis, and ships with a button-driven help menu covering all 229 commands.
 
 [![Rust](https://img.shields.io/badge/Rust-1.100-f74c00?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Teloxide](https://img.shields.io/badge/Teloxide-0.17-4A90D9)](https://github.com/teloxide/teloxide)
@@ -39,7 +39,7 @@ Ferris Assistant is a Telegram group management bot written in Rust — fast, mo
 
 ## Features
 
-- **223 commands in 7 modules** — moderation, content, protection, admin, federation, extra tools, and core
+- **229 commands in 7 modules** — moderation, content, protection, admin, federation, extra tools, and core
 - **Inline help menu** — `/start` or `/help` opens a fully button-driven browser (modules → paginated command list → per-command card with usage, example, and notes). No typing needed to explore.
 - **Moderation** — ban, unban, kick, mute, warn with limits and actions, temp-ban, temp-mute, restrict, silent variants (`sban`, `skick`, `swarn`, `smute`), ban records, log channels
 - **Content tools** — notes, keyword filters, rules, welcome/goodbye messages (text, photo/video/GIF/file, inline buttons), sticker blacklist, service-message cleanup
@@ -49,7 +49,8 @@ Ferris Assistant is a Telegram group management bot written in Rust — fast, mo
 - **Extras** — AFK, keyword reactions, connections (PM ↔ chat), user bio/info, approvals, antispam toggles, digest/nightmode/probation settings, timezone, chat photo
 - **Localization** — English and Indonesian (`/lang en|id`) via Fluent (`.ftl`) bundles, split per module and embedded at compile time; 120s language cache
 - **Two run modes** — long polling for quick local runs, webhook + axum server for production
-- **Stats & digest** — per-chat message/join/leave counters and command counts, surfaced by `/stats` and the daily `/digest`
+- **Stats & digest** — per-chat message/join/leave counters, command counts, `/top` and `/rank`, a daily `/digest` with the busiest hour, plus `/stats` JSON and `/dashboard`
+- **Backups** — `/export`/`/import` JSON documents (schema v2) and a weekly `/backup` to the log channel
 - **Ops-ready** — `/health`, `/ready`, Prometheus `/metrics`, graceful shutdown (SIGTERM)
 - **PostgreSQL migrations** bundled and applied automatically on start (`AUTO_MIGRATE=true`)
 - **Redis caching** with single-flight admin cache invalidation (`/admincache`)
@@ -277,10 +278,10 @@ All commands are also listed inside the inline help menu. Counts below match the
 | 🔒 **Protection** | 24 | `lock` `unlock` `locks` `addblacklist` `blacklists` `setflood` `flood` `captcha` `captchamode` `captchatime` `captchaaction` `automod` `antiraid` `raidtime` |
 | ⚙️ **Admin** | 36 | `pin` `unpin` `purge` `del` `disable` `enable` `disabled` `adminlist` `invitelink` `setgtitle` `promote` `demote` `title` `admincache` `permissions` `broadcast` |
 | 🌐 **Federation** | 30 | `newfed` `joinfed` `leavefed` `fedinfo` `fban` `unfban` `fbanlist` `gban` `ungban` `fedpromote` `fedsubs` `subfed` `quietfed` |
-| 🧰 **Extra** | 60 | `report` `reports` `afk` `reactions` `connect` `stats` `about` `commands` `approve` `approved` `digest` `nightmode` `probation` `spamfilter` `spamsamples` `timezone` |
+| 🧰 **Extra** | 66 | `report` `reports` `afk` `reactions` `connect` `stats` `about` `commands` `approve` `approved` `digest` `nightmode` `probation` `spamfilter` `spamsamples` `top` `rank` `poll` `purgeuser` `greet` `backup` `timezone` |
 | 🏠 **Core** | 5 | `start` `ping` `id` `help` `lang` |
 
-**Total: 223 commands.** Run `/help` in the group for the interactive, button-based reference.
+**Total: 229 commands.** Run `/help` in the group for the interactive, button-based reference.
 
 ---
 

@@ -371,6 +371,27 @@ pub static ID_DESC: &[(&str, &str)] = &[
         "Mencari di Wikipedia Inggris dan menautkan hasil teratas.",
     ),
     ("tr", "Menerjemahkan teks ke bahasa lain."),
+    ("top", "Menampilkan member paling aktif hari ini."),
+    (
+        "rank",
+        "Menampilkan posisi kamu (atau orang lain) di papan peringkat hari ini.",
+    ),
+    (
+        "poll",
+        "Membuat poll dari pertanyaan dan dua sampai sepuluh pilihan.",
+    ),
+    (
+        "purgeuser",
+        "Menghapus pesan terakhir dari satu user yang sempat dilihat bot.",
+    ),
+    (
+        "greet",
+        "Mengatur timer hapus otomatis untuk pesan welcome atau goodbye.",
+    ),
+    (
+        "backup",
+        "Mengirim backup pengaturan mingguan ke channel log.",
+    ),
     (
         "zombies",
         "Menampilkan user yang tidak aktif lebih dari 30 hari.",

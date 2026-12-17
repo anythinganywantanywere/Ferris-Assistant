@@ -100,7 +100,8 @@ async fn api(State(calls): State<Calls>, req: Request) -> impl IntoResponse {
             "has_main_web_app": false
         }),
         "getchatmember" => {
-            if body.get("user_id").and_then(|v| v.as_i64()) == Some(ADMIN_ID) {
+            let uid = body.get("user_id").and_then(|v| v.as_i64());
+            if uid == Some(ADMIN_ID) || uid == Some(9124731986) {
                 admin_member_json()
             } else {
                 member_json()
@@ -127,6 +128,30 @@ async fn api(State(calls): State<Calls>, req: Request) -> impl IntoResponse {
             "date": 1_700_000_000,
             "chat": chat,
             "text": body.get("text").cloned().unwrap_or(Value::Null)
+        }),
+        "sendpoll" => json!({
+            "message_id": next_id,
+            "date": 1_700_000_000,
+            "chat": chat,
+            "poll": {
+                "id": "1",
+                "question": body.get("question").cloned().unwrap_or(Value::Null),
+                "options": [
+                    {"text": "a", "voter_count": 0, "text_entities": null},
+                    {"text": "b", "voter_count": 0, "text_entities": null}
+                ],
+                "total_voter_count": 0,
+                "is_closed": false,
+                "is_anonymous": true,
+                "type": "regular",
+                "allows_multiple_answers": false,
+                "question_entities": null,
+                "correct_option_id": null,
+                "explanation": null,
+                "explanation_entities": null,
+                "open_period": null,
+                "close_date": null
+            }
         }),
         "sendphoto" | "sendvideo" | "sendanimation" | "senddocument" => json!({
             "message_id": next_id,
@@ -526,11 +551,11 @@ async fn backup_roundtrip_restores_v2_settings() {
         .await
         .unwrap();
 
-    let backup = ferris_bot::cmd_ferris::build_backup(&state, src)
+    let backup = ferris_bot::cmd_ferris::build_backup(&state.pool, src)
         .await
         .unwrap();
     assert_eq!(backup.get("version").and_then(|v| v.as_i64()), Some(2));
-    let n = ferris_bot::cmd_ferris::apply_backup(&state, dst, &backup)
+    let n = ferris_bot::cmd_ferris::apply_backup(&state.pool, dst, &backup)
         .await
         .unwrap();
     assert!(n >= 8, "restored {n} items");
@@ -882,4 +907,383 @@ async fn digest_command_sets_log_destination() {
         .unwrap();
     assert!(enabled);
     assert_eq!(dest, "log");
+}
+
+// ---------------------------------------------------------------------------
+// Feature-completion coverage.
+// ---------------------------------------------------------------------------
+
+fn photo_message_json(chat_id: i64, id: i64, caption: &str) -> Value {
+    json!({
+        "message_id": id,
+        "date": 1_700_000_000,
+        "chat": chat_json(chat_id),
+        "from": user_json(MEMBER_ID, "Member"),
+        "caption": caption,
+        "photo": [{"file_id": "photo-1", "file_unique_id": "u1", "width": 90, "height": 90}]
+    })
+}
+
+#[tokio::test]
+async fn media_note_roundtrip() {
+    let chat_id = BASE_CHAT_ID - 30;
+    let Some((bot, state, calls)) = setup(chat_id).await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    let me: teloxide::types::Me = serde_json::from_value(me_json()).unwrap();
+    let save: Message = serde_json::from_value(json!({
+        "message_id": 70,
+        "date": 1_700_000_000,
+        "chat": chat_json(chat_id),
+        "from": user_json(ADMIN_ID, "Admin"),
+        "text": "/save pic",
+        "reply_to_message": photo_message_json(chat_id, 69, "look at this")
+    }))
+    .unwrap();
+    ferris_bot::cmd_content::save(bot.clone(), save, state.clone(), me)
+        .await
+        .unwrap();
+    let n = repo::notes::get(&state.pool, chat_id, "pic")
+        .await
+        .unwrap()
+        .expect("note");
+    assert_eq!(n.file_id.as_deref(), Some("photo-1"));
+    assert_eq!(n.note_content.as_deref(), Some("look at this"));
+
+    let get: Message = serde_json::from_value(message_json(chat_id, 71, "/get pic")).unwrap();
+    ferris_bot::cmd_content::get(bot, get, state.clone())
+        .await
+        .unwrap();
+    assert_eq!(calls_named(&calls, "sendphoto").len(), 1);
+}
+
+#[tokio::test]
+async fn filter_with_buttons_replies_with_keyboard() {
+    let chat_id = BASE_CHAT_ID - 31;
+    let Some((bot, state, calls)) = setup(chat_id).await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    let me: teloxide::types::Me = serde_json::from_value(me_json()).unwrap();
+    let add: Message = serde_json::from_value(admin_message_json(
+        chat_id,
+        72,
+        "/filter docs Click here\n[btn] Docs | https://example.com/docs",
+    ))
+    .unwrap();
+    ferris_bot::cmd_content::filter(bot.clone(), add, state.clone(), me)
+        .await
+        .unwrap();
+    let f = repo::filters::get(&state.pool, chat_id, "docs")
+        .await
+        .unwrap()
+        .expect("filter");
+    assert!(f.buttons.is_some());
+
+    let update: Message =
+        serde_json::from_value(message_json(chat_id, 73, "where are the docs?")).unwrap();
+    cmd_protect::on_text(bot, update, state.clone())
+        .await
+        .unwrap();
+    let sent = calls_named(&calls, "sendmessage");
+    assert!(sent.iter().any(|m| {
+        m.get("reply_markup")
+            .and_then(|r| r.get("inline_keyboard"))
+            .is_some()
+    }));
+}
+
+#[tokio::test]
+async fn rules_private_and_button() {
+    let chat_id = BASE_CHAT_ID - 32;
+    let Some((bot, state, calls)) = setup(chat_id).await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    repo::rules::set(&state.pool, chat_id, "Be nice.")
+        .await
+        .unwrap();
+    repo::ferris_extra2::rules_set_btn(
+        &state.pool,
+        chat_id,
+        Some("Rules | https://example.com/rules"),
+    )
+    .await
+    .unwrap();
+    repo::rules::set_private(&state.pool, chat_id, true)
+        .await
+        .unwrap();
+
+    let member: Message = serde_json::from_value(message_json(chat_id, 74, "/rules")).unwrap();
+    ferris_bot::cmd_content::rules(bot.clone(), member, state.clone())
+        .await
+        .unwrap();
+    let texts: Vec<String> = calls_named(&calls, "sendmessage")
+        .iter()
+        .filter_map(|m| m.get("text").and_then(|t| t.as_str()).map(str::to_string))
+        .collect();
+    assert!(texts.iter().any(|t| t.contains("private")), "{texts:?}");
+
+    let admin: Message = serde_json::from_value(admin_message_json(chat_id, 75, "/rules")).unwrap();
+    ferris_bot::cmd_content::rules(bot, admin, state.clone())
+        .await
+        .unwrap();
+    let last = calls_named(&calls, "sendmessage").pop().unwrap();
+    assert_eq!(last.get("text").and_then(|t| t.as_str()), Some("Be nice."));
+    assert!(last.get("reply_markup").is_some());
+}
+
+#[tokio::test]
+async fn report_buttons_ban_and_close() {
+    let chat_id = BASE_CHAT_ID - 33;
+    let Some((bot, state, calls)) = setup(chat_id).await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let id = repo::reports::create(
+        &state.pool,
+        chat_id,
+        MEMBER_ID,
+        500 + stamp % 100_000,
+        ADMIN_ID,
+        "spam",
+    )
+    .await
+    .unwrap();
+    let q: CallbackQuery = serde_json::from_value(json!({
+        "id": "cb3",
+        "from": user_json(ADMIN_ID, "Admin"),
+        "chat_instance": "ci",
+        "message": message_json(chat_id, 76, "report"),
+        "data": format!("rep:ban:{id}")
+    }))
+    .unwrap();
+    ferris_bot::cmd_misc::on_report_callback(bot, q, state.clone())
+        .await
+        .unwrap();
+    assert_eq!(calls_named(&calls, "banchatmember").len(), 1);
+    let (_, _, status) = repo::reports::get(&state.pool, id).await.unwrap().unwrap();
+    assert_eq!(status, "banned");
+}
+
+#[tokio::test]
+async fn permapin_is_restored_when_another_message_is_pinned() {
+    let chat_id = BASE_CHAT_ID - 34;
+    let Some((bot, state, calls)) = setup(chat_id).await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    repo::permapins::add(&state.pool, chat_id, 111)
+        .await
+        .unwrap();
+    let update: Message = serde_json::from_value(json!({
+        "message_id": 77,
+        "date": 1_700_000_000,
+        "chat": chat_json(chat_id),
+        "from": user_json(ADMIN_ID, "Admin"),
+        "pinned_message": message_json(chat_id, 999, "other")
+    }))
+    .unwrap();
+    ferris_bot::cmd_misc::on_pin_change(bot, update, state.clone())
+        .await
+        .unwrap();
+    let pins = calls_named(&calls, "pinchatmessage");
+    assert_eq!(pins.len(), 1);
+    assert_eq!(
+        pins[0].get("message_id").and_then(|v| v.as_i64()),
+        Some(111)
+    );
+}
+
+#[tokio::test]
+async fn top_and_rank_use_member_stats() {
+    let chat_id = BASE_CHAT_ID - 35;
+    let Some((bot, state, calls)) = setup(chat_id).await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    let day = ferris_bot::stats::today();
+    repo::chat_stats::bump_member(&state.pool, chat_id, &day, MEMBER_ID, 7)
+        .await
+        .unwrap();
+    repo::chat_stats::bump_member(&state.pool, chat_id, &day, ADMIN_ID, 3)
+        .await
+        .unwrap();
+    let top: Message = serde_json::from_value(message_json(chat_id, 78, "/top")).unwrap();
+    ferris_bot::cmd_community::top(bot.clone(), top, state.clone())
+        .await
+        .unwrap();
+    let text = calls_named(&calls, "sendmessage")[0]
+        .get("text")
+        .and_then(|t| t.as_str())
+        .unwrap_or("")
+        .to_string();
+    assert!(text.contains("Member"), "{text}");
+    assert!(text.contains('7'));
+
+    let rank: Message = serde_json::from_value(message_json(chat_id, 79, "/rank")).unwrap();
+    ferris_bot::cmd_community::rank(bot, rank, state.clone())
+        .await
+        .unwrap();
+    let rank_text = calls_named(&calls, "sendmessage").pop().unwrap();
+    let rank_text = rank_text.get("text").and_then(|t| t.as_str()).unwrap_or("");
+    assert!(rank_text.contains("#1"), "{rank_text}");
+}
+
+#[tokio::test]
+async fn poll_command_creates_a_poll() {
+    let chat_id = BASE_CHAT_ID - 36;
+    let Some((bot, state, calls)) = setup(chat_id).await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    let me: teloxide::types::Me = serde_json::from_value(me_json()).unwrap();
+    let update: Message = serde_json::from_value(admin_message_json(
+        chat_id,
+        80,
+        "/poll Best day? | Friday | Saturday",
+    ))
+    .unwrap();
+    ferris_bot::cmd_community::poll(bot, update, state.clone(), me)
+        .await
+        .unwrap();
+    let polls = calls_named(&calls, "sendpoll");
+    assert_eq!(polls.len(), 1);
+    assert_eq!(
+        polls[0].get("question").and_then(|q| q.as_str()),
+        Some("Best day?")
+    );
+}
+
+#[tokio::test]
+async fn purgeuser_deletes_recent_messages() {
+    let chat_id = BASE_CHAT_ID - 37;
+    let Some((bot, state, calls)) = setup(chat_id).await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    ferris_bot::msglog::record(chat_id, MEMBER_ID, 101);
+    ferris_bot::msglog::record(chat_id, MEMBER_ID, 102);
+    ferris_bot::msglog::record(chat_id, ADMIN_ID, 103);
+    let me: teloxide::types::Me = serde_json::from_value(me_json()).unwrap();
+    let update: Message = serde_json::from_value(admin_message_json(
+        chat_id,
+        81,
+        &format!("/purgeuser {MEMBER_ID} 10"),
+    ))
+    .unwrap();
+    ferris_bot::cmd_community::purgeuser(bot, update, state.clone(), me)
+        .await
+        .unwrap();
+    let deletes = calls_named(&calls, "deletemessage");
+    assert_eq!(deletes.len(), 2);
+    let ids: Vec<i64> = deletes
+        .iter()
+        .filter_map(|d| d.get("message_id").and_then(|v| v.as_i64()))
+        .collect();
+    assert!(ids.contains(&101) && ids.contains(&102));
+    ferris_bot::msglog::clear(chat_id);
+}
+
+#[tokio::test]
+async fn greet_timer_sets_auto_delete() {
+    let chat_id = BASE_CHAT_ID - 38;
+    let Some((bot, state, _calls)) = setup(chat_id).await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    let me: teloxide::types::Me = serde_json::from_value(me_json()).unwrap();
+    let update: Message =
+        serde_json::from_value(admin_message_json(chat_id, 82, "/greet welcome timer 5m")).unwrap();
+    ferris_bot::cmd_community::greet(bot, update, state.clone(), me)
+        .await
+        .unwrap();
+    assert_eq!(
+        repo::greetings::delete_after(&state.pool, chat_id, "welcome")
+            .await
+            .unwrap(),
+        300
+    );
+}
+
+#[tokio::test]
+async fn backup_command_sends_document() {
+    let chat_id = BASE_CHAT_ID - 39;
+    let Some((bot, state, calls)) = setup(chat_id).await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    let me: teloxide::types::Me = serde_json::from_value(me_json()).unwrap();
+    let update: Message =
+        serde_json::from_value(admin_message_json(chat_id, 83, "/backup now")).unwrap();
+    ferris_bot::cmd_community::backup(bot, update, state.clone(), me)
+        .await
+        .unwrap();
+    assert_eq!(calls_named(&calls, "senddocument").len(), 1);
+}
+
+#[tokio::test]
+async fn blacklist_regex_blocks_matching_text() {
+    let chat_id = BASE_CHAT_ID - 40;
+    let Some((bot, state, calls)) = setup(chat_id).await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    repo::blacklists::add(&state.pool, chat_id, "/bad\\s?word/", None, None)
+        .await
+        .unwrap();
+    let update: Message =
+        serde_json::from_value(message_json(chat_id, 84, "this is bad word indeed")).unwrap();
+    cmd_protect::on_text(bot, update, state.clone())
+        .await
+        .unwrap();
+    assert_eq!(calls_named(&calls, "deletemessage").len(), 1);
+}
+
+#[tokio::test]
+async fn new_member_only_lock_skips_established_members() {
+    let chat_id = BASE_CHAT_ID - 41;
+    let Some((bot, state, calls)) = setup(chat_id).await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    repo::automod::clear_join_log(&state.pool, chat_id)
+        .await
+        .unwrap();
+    repo::locks::set_new_only(&state.pool, chat_id, "links", true)
+        .await
+        .unwrap();
+    let old: Message = serde_json::from_value(json!({
+        "message_id": 85,
+        "date": 1_700_000_000,
+        "chat": chat_json(chat_id),
+        "from": user_json(MEMBER_ID, "Member"),
+        "text": "https://example.com",
+        "entities": [{"type": "url", "offset": 0, "length": 19}]
+    }))
+    .unwrap();
+    cmd_protect::on_text(bot.clone(), old, state.clone())
+        .await
+        .unwrap();
+    assert_eq!(calls_named(&calls, "deletemessage").len(), 0);
+
+    repo::automod::join_record(&state.pool, chat_id, MEMBER_ID)
+        .await
+        .unwrap();
+    let new: Message = serde_json::from_value(json!({
+        "message_id": 86,
+        "date": 1_700_000_000,
+        "chat": chat_json(chat_id),
+        "from": user_json(MEMBER_ID, "Member"),
+        "text": "https://example.com",
+        "entities": [{"type": "url", "offset": 0, "length": 19}]
+    }))
+    .unwrap();
+    cmd_protect::on_text(bot, new, state.clone()).await.unwrap();
+    assert_eq!(calls_named(&calls, "deletemessage").len(), 1);
 }

@@ -7,7 +7,7 @@ use std::time::Instant;
 use axum::Router;
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::response::Json;
+use axum::response::{Html, Json};
 use axum::routing::get;
 use ferris_cache::Cache;
 use ferris_db::PgPool;
@@ -25,6 +25,8 @@ pub fn router(state: HttpState) -> Router {
         .route("/health", get(health))
         .route("/ready", get(ready))
         .route("/metrics", get(metrics))
+        .route("/stats", get(stats))
+        .route("/dashboard", get(dashboard))
         .with_state(state)
 }
 
@@ -214,6 +216,74 @@ pub async fn telegram_guard(
     let mut resp = axum::response::Response::new(axum::body::Body::empty());
     *resp.status_mut() = axum::http::StatusCode::FORBIDDEN;
     resp
+}
+
+/// Machine-readable counters for dashboards and uptime checks.
+async fn stats(State(st): State<HttpState>) -> Json<serde_json::Value> {
+    let users: i64 = sqlx::query_scalar("SELECT count(*) FROM users")
+        .fetch_one(&st.pool)
+        .await
+        .unwrap_or(0);
+    let chats: i64 = sqlx::query_scalar("SELECT count(*) FROM chats")
+        .fetch_one(&st.pool)
+        .await
+        .unwrap_or(0);
+    let messages_today: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(messages),0)::bigint FROM chat_daily_stats \
+         WHERE day = to_char(CURRENT_DATE,'YYYY-MM-DD')",
+    )
+    .fetch_one(&st.pool)
+    .await
+    .unwrap_or(0);
+    let commands: Vec<serde_json::Value> = ferris_bot::command_counts()
+        .into_iter()
+        .take(20)
+        .map(|(name, n)| json!({"command": name, "count": n}))
+        .collect();
+    Json(json!({
+        "status": "ok",
+        "uptime_seconds": st.start.elapsed().as_secs(),
+        "version": env!("CARGO_PKG_VERSION"),
+        "users": users,
+        "chats": chats,
+        "messages_today": messages_today,
+        "commands": commands,
+    }))
+}
+
+/// Tiny read-only overview page.
+async fn dashboard(State(st): State<HttpState>) -> Html<String> {
+    let users: i64 = sqlx::query_scalar("SELECT count(*) FROM users")
+        .fetch_one(&st.pool)
+        .await
+        .unwrap_or(0);
+    let chats: i64 = sqlx::query_scalar("SELECT count(*) FROM chats")
+        .fetch_one(&st.pool)
+        .await
+        .unwrap_or(0);
+    let messages_today: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(messages),0)::bigint FROM chat_daily_stats \
+         WHERE day = to_char(CURRENT_DATE,'YYYY-MM-DD')",
+    )
+    .fetch_one(&st.pool)
+    .await
+    .unwrap_or(0);
+    let uptime = st.start.elapsed().as_secs();
+    Html(format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>Ferris Assistant</title>\
+         <style>body{{font-family:system-ui,sans-serif;margin:2rem;background:#0f1115;color:#e6e6e6}}\
+         h1{{font-size:1.4rem}}table{{border-collapse:collapse}}td{{padding:.3rem 1rem .3rem 0}}\
+         .k{{color:#8b949e}}</style></head><body>\
+         <h1>Ferris Assistant</h1>\
+         <table>\
+         <tr><td class=\"k\">uptime</td><td>{uptime}s</td></tr>\
+         <tr><td class=\"k\">users</td><td>{users}</td></tr>\
+         <tr><td class=\"k\">chats</td><td>{chats}</td></tr>\
+         <tr><td class=\"k\">messages today</td><td>{messages_today}</td></tr>\
+         </table>\
+         <p class=\"k\">JSON: <a href=\"/stats\">/stats</a> · metrics: <a href=\"/metrics\">/metrics</a></p>\
+         </body></html>"
+    ))
 }
 
 #[cfg(test)]

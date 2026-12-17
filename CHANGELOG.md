@@ -25,3 +25,8 @@
 - Backup format v2: `/export` sends a JSON document covering greetings media/buttons, auto-mod, captcha, antiflood, logs, spam, timezone, night mode, digest, probation and ephemeral; `/import` reads a document or pasted JSON
 - Settings changes are mirrored to the log channel (`settings` category); `/settings` reads every switch in one query and is admin-only
 - `/reset` clears the new tables as well; join-log retention and stats cleanup run in the scheduler
+- Media notes and filters (photo/video/GIF/file + inline buttons via `[btn] Label | url` lines), rules button and private rules, report cards with Ban/Kick/Dismiss buttons
+- Per-media antiflood limit, `/regex/` blacklist entries, new-members-only locks, greeting auto-delete (`/greet`), captcha retry button
+- `/top`, `/rank`, `/poll`, `/purgeuser` (recent messages the bot has seen), `/backup` weekly JSON backups, permapin re-pinning, federation log channel
+- Startup registers the command menu and bot descriptions; inline mode handler; `/stats` JSON and `/dashboard` HTML; digest shows the busiest hour
+- `cmd_ferris.rs` split (`cmd_settings.rs`, `cmd_community.rs`), `docs/ARCHITECTURE.md`, `docs/STATUS.md`, CI Rust cache

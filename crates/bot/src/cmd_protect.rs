@@ -279,6 +279,7 @@ pub async fn on_text(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
         return Ok(());
     }
     crate::stats::message(chat_id, user_id);
+    crate::msglog::record(chat_id, user_id, msg.id.0 as i64);
     // typed captcha answer (math / text modes)
     let pending = PENDING_ANSWER
         .lock()
@@ -334,6 +335,14 @@ pub async fn on_text(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
                 .ok()
                 .flatten()
                 .unwrap_or(3);
+            if tries < max_attempts {
+                let lang = crate::i18n::t(&lang_for_msg(&state, &msg).await, "captcha_retry_hint");
+                let kb = InlineKeyboardMarkup::new(vec![vec![InlineKeyboardButton::callback(
+                    crate::i18n::t("en", "captcha_retry_button"),
+                    format!("captchare:{chat_id}:{user_id}"),
+                )]]);
+                let _ = bot.send_message(msg.chat.id, lang).reply_markup(kb).await;
+            }
             if tries >= max_attempts {
                 let action = repo::captcha_cfg::get_failure_action(&state.pool, chat_id)
                     .await
@@ -656,12 +665,21 @@ pub async fn on_text(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
             }
         }
 
-        // locks
+        // locks (some locks can apply to new members only)
         let kinds = message_kinds(&msg);
+        let new_days = repo::automod::get(&state.pool, chat_id)
+            .await
+            .ok()
+            .flatten()
+            .map(|c| c.new_member_days)
+            .unwrap_or(7);
+        let is_new = repo::automod::is_new_member(&state.pool, chat_id, user_id, new_days)
+            .await
+            .unwrap_or(false);
         for kind in &kinds {
-            if repo::locks::is_locked(&state.pool, chat_id, kind)
-                .await
-                .unwrap_or(false)
+            if let Ok(Some((locked, new_only))) = repo::locks::get(&state.pool, chat_id, kind).await
+                && locked
+                && (!new_only || is_new)
             {
                 let _ = bot.delete_message(msg.chat.id, msg.id).await;
                 acted = true;
@@ -682,6 +700,12 @@ pub async fn on_text(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
                 .collect();
             if let Some(hit) = list.iter().find(|b| {
                 let w = b.word.to_lowercase();
+                // `/pattern/` entries are regular expressions.
+                if w.len() > 2 && w.starts_with('/') && w.ends_with('/') {
+                    return regex::Regex::new(&w[1..w.len() - 1])
+                        .map(|re| re.is_match(&text))
+                        .unwrap_or(false);
+                }
                 tokens.iter().any(|t| *t == w)
             }) {
                 let _ = bot.delete_message(msg.chat.id, msg.id).await;
@@ -730,6 +754,18 @@ pub async fn on_text(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
             && let Some(limit) = cfg.flood_limit
             && limit > 0
         {
+            let is_media = msg.photo().is_some()
+                || msg.video().is_some()
+                || msg.document().is_some()
+                || msg.audio().is_some()
+                || msg.voice().is_some()
+                || msg.animation().is_some()
+                || msg.sticker().is_some();
+            let limit = if is_media {
+                cfg.media_limit.filter(|m| *m > 0).unwrap_or(limit)
+            } else {
+                limit
+            };
             let now = Instant::now();
             let window = Duration::from_secs(5);
             let count = {
@@ -834,6 +870,11 @@ fn raid_hit(chat_id: i64, rt: Option<i32>, at: Option<i32>, auto: Option<i32>) -
     (active, false)
 }
 
+/// Language for the message (small wrapper so the captcha branch stays tidy).
+async fn lang_for_msg(state: &BotState, msg: &Message) -> String {
+    util::lang_for(state, msg).await
+}
+
 /// Per-member join checks: anti-raid, probation, join tracking, federation ban.
 /// Returns false when the member was removed and must not get a captcha.
 async fn join_checks(
@@ -876,6 +917,7 @@ async fn join_checks(
     }
     // Track the join for auto-mod's "new members only" window.
     let _ = repo::automod::join_record(&state.pool, chat_id, member.id.0 as i64).await;
+    let _ = repo::chat_members::add(&state.pool, chat_id, member.id.0 as i64).await;
     // Federation ban enforcement on join (own federation + subscriptions).
     if let Ok(Some((_fed_id, reason))) =
         repo::fed_join::ban_for_user(&state.pool, chat_id, member.id.0 as i64).await
@@ -1055,7 +1097,7 @@ pub async fn on_captcha_callback(bot: Bot, q: CallbackQuery, state: BotState) ->
         return Ok(());
     };
     let parts: Vec<&str> = data.split(':').collect();
-    if parts.len() != 3 || parts[0] != "captcha" {
+    if parts.len() != 3 || !matches!(parts[0], "captcha" | "captchare") {
         return Ok(());
     }
     let (Ok(chat_id), Ok(user_id)) = (parts[1].parse::<i64>(), parts[2].parse::<i64>()) else {
@@ -1067,6 +1109,18 @@ pub async fn on_captcha_callback(bot: Bot, q: CallbackQuery, state: BotState) ->
             .text(crate::i18n::t("en", "captcha_wrong_user"))
             .await
             .ok();
+        return Ok(());
+    }
+    // "captchare" = ask for a fresh challenge without spending an attempt.
+    if parts[0] == "captchare" {
+        let lang = repo::chats::get(&state.pool, chat_id)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|c| c.language)
+            .unwrap_or_else(|| "en".to_string());
+        let _ = bot.answer_callback_query(q.id.clone()).await;
+        send_captcha(&bot, &state, chat_id, &q.from, &lang).await?;
         return Ok(());
     }
     let _ = bot
@@ -1308,6 +1362,28 @@ pub async fn on_ham_callback(bot: Bot, q: CallbackQuery, state: BotState) -> Han
             .await;
     }
     Ok(())
+}
+
+/// Number of members currently waiting on a captcha in this chat.
+pub fn pending_count(chat_id: i64) -> usize {
+    PENDING_CAPTCHA
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .keys()
+        .filter(|(c, _)| *c == chat_id)
+        .count()
+}
+
+/// Drop every pending captcha in this chat, returning how many were cleared.
+pub fn clear_pending(chat_id: i64) -> usize {
+    let mut map = PENDING_CAPTCHA.lock().unwrap_or_else(|e| e.into_inner());
+    let before = map.len();
+    map.retain(|(c, _), _| *c != chat_id);
+    let cleared = before - map.len();
+    drop(map);
+    let mut ans = PENDING_ANSWER.lock().unwrap_or_else(|e| e.into_inner());
+    ans.retain(|(c, _), _| *c != chat_id);
+    cleared
 }
 
 /// Periodic cleanup for watcher in-memory maps.

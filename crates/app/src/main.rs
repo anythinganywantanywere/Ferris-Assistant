@@ -64,6 +64,7 @@ async fn main() -> anyhow::Result<()> {
     }
     let me = bot.get_me().await.context("Telegram getMe failed")?;
     tracing::info!(id = me.id.0, username = %me.username(), "telegram bot identity");
+    ferris_bot::setup::register(&bot).await;
 
     tasks::spawn(bot.clone(), sched_pool);
     let mut dispatcher = Dispatcher::builder(bot.clone(), ferris_bot::schema())

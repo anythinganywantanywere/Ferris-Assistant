@@ -240,6 +240,7 @@ pub async fn permapin(bot: Bot, msg: Message, state: BotState, me: Me) -> Handle
         return Ok(());
     };
     bot.pin_chat_message(msg.chat.id, rep.id).await?;
+    repo::permapins::add(&state.pool, msg.chat.id.0, rep.id.0 as i64).await?;
     util::send_t(&bot, &state, &msg, "permapin_ok", &[]).await?;
     Ok(())
 }
@@ -996,6 +997,7 @@ pub async fn reset(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerRe
         return Ok(());
     }
     repo::tasks_cfg::reset_chat(&state.pool, msg.chat.id.0).await?;
+    crate::msglog::clear(msg.chat.id.0);
     util::send_t(&bot, &state, &msg, "reset_ok", &[]).await?;
     Ok(())
 }

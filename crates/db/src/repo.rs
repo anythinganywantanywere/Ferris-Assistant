@@ -6,9 +6,10 @@ use crate::DbError;
 use crate::models::*;
 
 pub use crate::repo_more::{
-    Snapshot, antiflood, antispam_cfg, automod, bans, captcha, captcha_cfg, chat_stats,
-    features_extra, fed_extra, fed_join, federations, ferris, ferris_extra, ferris_extra2,
-    greetings, logchannels, night_mode, pins, reports, settings_toggle, spam_alerts, tasks_cfg,
+    Snapshot, antiflood, antispam_cfg, automod, backup_cfg, bans, captcha, captcha_cfg,
+    chat_members, chat_stats, features_extra, fed_extra, fed_join, federations, ferris,
+    ferris_extra, ferris_extra2, greetings, logchannels, night_mode, permapins, pins, reports,
+    settings_toggle, spam_alerts, tasks_cfg,
 };
 
 type R<T> = Result<T, DbError>;
@@ -46,6 +47,15 @@ pub mod users {
         .fetch_optional(pool)
         .await?;
         Ok(u)
+    }
+
+    /// Record that the user was seen (used by `/zombies`).
+    pub async fn touch_activity(pool: &PgPool, user_id: i64) -> R<()> {
+        sqlx::query("UPDATE users SET last_activity = now() WHERE user_id = $1")
+            .bind(user_id)
+            .execute(pool)
+            .await?;
+        Ok(())
     }
 
     pub async fn set_language(pool: &PgPool, user_id: i64, lang: &str) -> R<()> {
@@ -243,7 +253,7 @@ pub mod notes {
 
     pub async fn get(pool: &PgPool, chat_id: i64, name: &str) -> R<Option<Note>> {
         let n = sqlx::query_as::<_, Note>(
-            "SELECT id, chat_id, note_name, note_content FROM notes \
+            "SELECT id, chat_id, note_name, note_content, file_id, msg_type, buttons FROM notes \
              WHERE chat_id = $1 AND note_name = $2",
         )
         .bind(chat_id)
@@ -268,6 +278,34 @@ pub mod notes {
         Ok(())
     }
 
+    /// Save a note that carries media and/or inline buttons.
+    pub async fn save_media(
+        pool: &PgPool,
+        chat_id: i64,
+        name: &str,
+        content: &str,
+        file_id: Option<&str>,
+        msg_type: Option<i64>,
+        buttons: Option<&serde_json::Value>,
+    ) -> R<()> {
+        sqlx::query(
+            "INSERT INTO notes (chat_id, note_name, note_content, file_id, msg_type, buttons, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, now(), now()) \
+             ON CONFLICT (chat_id, note_name) DO UPDATE SET \
+               note_content = EXCLUDED.note_content, file_id = EXCLUDED.file_id, \
+               msg_type = EXCLUDED.msg_type, buttons = EXCLUDED.buttons, updated_at = now()",
+        )
+        .bind(chat_id)
+        .bind(name)
+        .bind(content)
+        .bind(file_id)
+        .bind(msg_type)
+        .bind(buttons)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
     pub async fn delete(pool: &PgPool, chat_id: i64, name: &str) -> R<bool> {
         let res = sqlx::query("DELETE FROM notes WHERE chat_id = $1 AND note_name = $2")
             .bind(chat_id)
@@ -279,7 +317,7 @@ pub mod notes {
 
     pub async fn list(pool: &PgPool, chat_id: i64) -> R<Vec<Note>> {
         let rows = sqlx::query_as::<_, Note>(
-            "SELECT id, chat_id, note_name, note_content FROM notes \
+            "SELECT id, chat_id, note_name, note_content, file_id, msg_type, buttons FROM notes \
              WHERE chat_id = $1 ORDER BY note_name",
         )
         .bind(chat_id)
@@ -294,7 +332,8 @@ pub mod filters {
 
     pub async fn get(pool: &PgPool, chat_id: i64, keyword: &str) -> R<Option<Filter>> {
         let f = sqlx::query_as::<_, Filter>(
-            "SELECT id, chat_id, keyword, filter_reply FROM filters \
+            "SELECT id, chat_id, keyword, filter_reply, fileid AS file_id, msgtype AS msg_type, \
+             filter_buttons AS buttons, nonotif FROM filters \
              WHERE chat_id = $1 AND lower(keyword) = lower($2)",
         )
         .bind(chat_id)
@@ -319,6 +358,38 @@ pub mod filters {
         Ok(())
     }
 
+    /// Save a filter that replies with media and/or inline buttons.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn save_media(
+        pool: &PgPool,
+        chat_id: i64,
+        keyword: &str,
+        reply: &str,
+        file_id: Option<&str>,
+        msg_type: Option<i64>,
+        buttons: Option<&serde_json::Value>,
+        nonotif: bool,
+    ) -> R<()> {
+        sqlx::query(
+            "INSERT INTO filters (chat_id, keyword, filter_reply, fileid, msgtype, filter_buttons, nonotif, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, now(), now()) \
+             ON CONFLICT (chat_id, keyword) DO UPDATE SET \
+               filter_reply = EXCLUDED.filter_reply, fileid = EXCLUDED.fileid, \
+               msgtype = EXCLUDED.msgtype, filter_buttons = EXCLUDED.filter_buttons, \
+               nonotif = EXCLUDED.nonotif, updated_at = now()",
+        )
+        .bind(chat_id)
+        .bind(keyword)
+        .bind(reply)
+        .bind(file_id)
+        .bind(msg_type)
+        .bind(buttons)
+        .bind(nonotif)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
     pub async fn delete(pool: &PgPool, chat_id: i64, keyword: &str) -> R<bool> {
         let res =
             sqlx::query("DELETE FROM filters WHERE chat_id = $1 AND lower(keyword) = lower($2)")
@@ -331,7 +402,8 @@ pub mod filters {
 
     pub async fn list(pool: &PgPool, chat_id: i64) -> R<Vec<Filter>> {
         let rows = sqlx::query_as::<_, Filter>(
-            "SELECT id, chat_id, keyword, filter_reply FROM filters \
+            "SELECT id, chat_id, keyword, filter_reply, fileid AS file_id, msgtype AS msg_type, \
+             filter_buttons AS buttons, nonotif FROM filters \
              WHERE chat_id = $1 ORDER BY keyword",
         )
         .bind(chat_id)
@@ -354,7 +426,7 @@ pub mod rules {
 
     pub async fn get(pool: &PgPool, chat_id: i64) -> R<Option<Rule>> {
         let r = sqlx::query_as::<_, Rule>(
-            "SELECT id, chat_id, rules, private FROM rules WHERE chat_id = $1",
+            "SELECT id, chat_id, rules, private, rules_btn FROM rules WHERE chat_id = $1",
         )
         .bind(chat_id)
         .fetch_optional(pool)
@@ -370,6 +442,18 @@ pub mod rules {
         )
         .bind(chat_id)
         .bind(rules)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn set_private(pool: &PgPool, chat_id: i64, on: bool) -> R<()> {
+        sqlx::query(
+            "INSERT INTO rules (chat_id, private, created_at, updated_at) VALUES ($1, $2, now(), now()) \
+             ON CONFLICT (chat_id) DO UPDATE SET private = EXCLUDED.private, updated_at = now()",
+        )
+        .bind(chat_id)
+        .bind(on)
         .execute(pool)
         .await?;
         Ok(())
@@ -412,9 +496,41 @@ pub mod locks {
         Ok(())
     }
 
+    /// Lock state plus whether it only applies to new members.
+    pub async fn get(pool: &PgPool, chat_id: i64, lock_type: &str) -> R<Option<(bool, bool)>> {
+        let row: Option<(Option<bool>, Option<bool>)> = sqlx::query_as(
+            "SELECT locked, new_only FROM locks WHERE chat_id = $1 AND lock_type = $2",
+        )
+        .bind(chat_id)
+        .bind(lock_type)
+        .fetch_optional(pool)
+        .await?;
+        Ok(row.map(|(l, n)| (l.unwrap_or(false), n.unwrap_or(false))))
+    }
+
+    pub async fn set_new_only(
+        pool: &PgPool,
+        chat_id: i64,
+        lock_type: &str,
+        new_only: bool,
+    ) -> R<()> {
+        sqlx::query(
+            "INSERT INTO locks (chat_id, lock_type, locked, new_only, created_at, updated_at) \
+             VALUES ($1, $2, true, $3, now(), now()) \
+             ON CONFLICT (chat_id, lock_type) DO UPDATE SET \
+               locked = true, new_only = EXCLUDED.new_only, updated_at = now()",
+        )
+        .bind(chat_id)
+        .bind(lock_type)
+        .bind(new_only)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
     pub async fn list_locked(pool: &PgPool, chat_id: i64) -> R<Vec<Lock>> {
         let rows = sqlx::query_as::<_, Lock>(
-            "SELECT chat_id, lock_type, locked FROM locks \
+            "SELECT chat_id, lock_type, locked, new_only FROM locks \
              WHERE chat_id = $1 AND locked = true ORDER BY lock_type",
         )
         .bind(chat_id)

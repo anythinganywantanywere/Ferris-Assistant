@@ -212,6 +212,7 @@ pub async fn touch(state: &BotState, msg: &Message) {
             Some(&name),
         )
         .await;
+        let _ = repo::users::touch_activity(&state.pool, u.id.0 as i64).await;
     }
 }
 

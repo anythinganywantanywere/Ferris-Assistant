@@ -44,3 +44,4 @@ welcomebtn_cleared = Welcome buttons cleared.
 welcomebtn_usage = Usage: /welcomebtn add <label> | <url> — or /welcomebtn clear, /welcomebtn list.
 welcomebtn_full = A welcome message can carry at most 8 buttons.
 welcomebtn_added = Button '{$a0}' added to the welcome message.
+rules_private = The rules are private — ask an admin.

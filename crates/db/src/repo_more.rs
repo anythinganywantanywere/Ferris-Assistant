@@ -16,11 +16,12 @@ pub mod antiflood {
         pub flood_limit: Option<i64>,
         pub action: Option<String>,
         pub flood_action_time: Option<i32>,
+        pub media_limit: Option<i64>,
     }
 
     pub async fn get(pool: &PgPool, chat_id: i64) -> R<Option<Antiflood>> {
         Ok(sqlx::query_as::<_, Antiflood>(
-            "SELECT chat_id, flood_limit, action, flood_action_time \
+            "SELECT chat_id, flood_limit, action, flood_action_time, media_limit \
              FROM antiflood_settings WHERE chat_id = $1",
         )
         .bind(chat_id)
@@ -33,6 +34,20 @@ pub mod antiflood {
             "INSERT INTO antiflood_settings (chat_id, flood_limit, created_at, updated_at) \
              VALUES ($1, $2, now(), now()) \
              ON CONFLICT (chat_id) DO UPDATE SET flood_limit = EXCLUDED.flood_limit, updated_at = now()",
+        )
+        .bind(chat_id)
+        .bind(limit)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Separate limit for media messages (0 = fall back to the text limit).
+    pub async fn set_media_limit(pool: &PgPool, chat_id: i64, limit: i64) -> R<()> {
+        sqlx::query(
+            "INSERT INTO antiflood_settings (chat_id, media_limit, created_at, updated_at) \
+             VALUES ($1, $2, now(), now()) \
+             ON CONFLICT (chat_id) DO UPDATE SET media_limit = EXCLUDED.media_limit, updated_at = now()",
         )
         .bind(chat_id)
         .bind(limit)
@@ -242,6 +257,40 @@ pub mod greetings {
         .bind(chat_id)
         .execute(pool)
         .await?;
+        Ok(())
+    }
+
+    /// Auto-delete delay for a greeting (`welcome` / `goodbye`), 0 = keep.
+    pub async fn delete_after(pool: &PgPool, chat_id: i64, kind: &str) -> R<i32> {
+        let sql = if kind == "welcome" {
+            "SELECT welcome_delete_after FROM greetings WHERE chat_id = $1"
+        } else {
+            "SELECT goodbye_delete_after FROM greetings WHERE chat_id = $1"
+        };
+        let row: Option<(i32,)> = sqlx::query_as(sql)
+            .bind(chat_id)
+            .fetch_optional(pool)
+            .await?;
+        Ok(row.map(|r| r.0).unwrap_or(0))
+    }
+
+    pub async fn set_delete_after(pool: &PgPool, chat_id: i64, kind: &str, secs: i32) -> R<()> {
+        let sql = if kind == "welcome" {
+            "INSERT INTO greetings (chat_id, welcome_delete_after, created_at, updated_at) \
+             VALUES ($1, $2, now(), now()) \
+             ON CONFLICT (chat_id) DO UPDATE SET welcome_delete_after = EXCLUDED.welcome_delete_after, \
+               updated_at = now()"
+        } else {
+            "INSERT INTO greetings (chat_id, goodbye_delete_after, created_at, updated_at) \
+             VALUES ($1, $2, now(), now()) \
+             ON CONFLICT (chat_id) DO UPDATE SET goodbye_delete_after = EXCLUDED.goodbye_delete_after, \
+               updated_at = now()"
+        };
+        sqlx::query(sql)
+            .bind(chat_id)
+            .bind(secs.clamp(0, 86_400))
+            .execute(pool)
+            .await?;
         Ok(())
     }
 
@@ -486,6 +535,16 @@ pub mod pins {
 pub mod fed_extra {
     use super::*;
 
+    /// Channel where federation actions are mirrored (0/NULL = none).
+    pub async fn fed_log_chat(pool: &PgPool, fed_id: &str) -> R<Option<i64>> {
+        let row: Option<(i64,)> =
+            sqlx::query_as("SELECT log_chat_id FROM federations WHERE fed_id = $1")
+                .bind(fed_id)
+                .fetch_optional(pool)
+                .await?;
+        Ok(row.map(|r| r.0).filter(|id| *id != 0))
+    }
+
     pub async fn owner(pool: &PgPool, fed_id: &str) -> R<Option<i64>> {
         let row: Option<(i64,)> =
             sqlx::query_as("SELECT owner_id FROM federations WHERE fed_id = $1")
@@ -564,6 +623,25 @@ pub mod reports {
         .fetch_one(pool)
         .await?;
         Ok(row.0)
+    }
+
+    /// (chat_id, reported_user_id, status) for one report.
+    pub async fn get(pool: &PgPool, id: i64) -> R<Option<(i64, i64, String)>> {
+        let row: Option<(i64, i64, Option<String>)> =
+            sqlx::query_as("SELECT chat_id, reported_user_id, status FROM reports WHERE id = $1")
+                .bind(id)
+                .fetch_optional(pool)
+                .await?;
+        Ok(row.map(|(c, u, s)| (c, u, s.unwrap_or_default())))
+    }
+
+    pub async fn set_status(pool: &PgPool, id: i64, status: &str) -> R<bool> {
+        let res = sqlx::query("UPDATE reports SET status = $2, updated_at = now() WHERE id = $1")
+            .bind(id)
+            .bind(status)
+            .execute(pool)
+            .await?;
+        Ok(res.rows_affected() > 0)
     }
 
     pub async fn recent(pool: &PgPool, chat_id: i64) -> R<Vec<(i64, String, String)>> {
@@ -1831,6 +1909,15 @@ pub mod ferris_extra2 {
         Ok(res.rows_affected() > 0)
     }
 
+    pub async fn fed_log_chat(pool: &PgPool, fed_id: &str) -> R<Option<i64>> {
+        let row: Option<(i64,)> =
+            sqlx::query_as("SELECT log_chat_id FROM federations WHERE fed_id = $1")
+                .bind(fed_id)
+                .fetch_optional(pool)
+                .await?;
+        Ok(row.map(|r| r.0).filter(|id| *id != 0))
+    }
+
     pub async fn fed_counts(pool: &PgPool, fed_id: &str) -> R<(i64, i64, i64)> {
         let chats: (i64,) =
             sqlx::query_as("SELECT count(*) FROM federation_chats WHERE fed_id = $1")
@@ -2354,6 +2441,9 @@ pub mod tasks_cfg {
             "DELETE FROM chat_member_daily_stats WHERE chat_id = $1",
             "DELETE FROM chat_command_daily WHERE chat_id = $1",
             "DELETE FROM chat_join_log WHERE chat_id = $1",
+            "DELETE FROM chat_members WHERE chat_id = $1",
+            "DELETE FROM permapins WHERE chat_id = $1",
+            "DELETE FROM backup_settings WHERE chat_id = $1",
         ] {
             let _ = sqlx::query(sql).bind(chat_id).execute(pool).await;
         }
@@ -2658,6 +2748,15 @@ pub mod automod {
         .fetch_one(pool)
         .await?;
         Ok(row.0)
+    }
+
+    /// Drop every join record for one chat (used by `/reset` and tests).
+    pub async fn clear_join_log(pool: &PgPool, chat_id: i64) -> R<u64> {
+        let res = sqlx::query("DELETE FROM chat_join_log WHERE chat_id = $1")
+            .bind(chat_id)
+            .execute(pool)
+            .await?;
+        Ok(res.rows_affected())
     }
 
     /// Drop join records older than `days` so the table cannot grow forever.
@@ -3046,6 +3145,38 @@ pub mod chat_stats {
         Ok(())
     }
 
+    /// Busiest hour of the day so far: (hour, messages).
+    pub async fn peak_hour(pool: &PgPool, chat_id: i64, day: &str) -> R<Option<(i16, i64)>> {
+        let row: Option<(i16, i64)> = sqlx::query_as(
+            "SELECT hour, messages FROM chat_hourly_stats WHERE chat_id = $1 AND day = $2 \
+             ORDER BY messages DESC, hour LIMIT 1",
+        )
+        .bind(chat_id)
+        .bind(day)
+        .fetch_optional(pool)
+        .await?;
+        Ok(row)
+    }
+
+    /// Most active members of the day: (user_id, messages).
+    pub async fn top_members(
+        pool: &PgPool,
+        chat_id: i64,
+        day: &str,
+        limit: i64,
+    ) -> R<Vec<(i64, i64)>> {
+        let rows: Vec<(i64, i64)> = sqlx::query_as(
+            "SELECT user_id, messages FROM chat_member_daily_stats WHERE chat_id = $1 AND day = $2 \
+             ORDER BY messages DESC, user_id LIMIT $3",
+        )
+        .bind(chat_id)
+        .bind(day)
+        .bind(limit.clamp(1, 20))
+        .fetch_all(pool)
+        .await?;
+        Ok(rows)
+    }
+
     pub async fn top_commands(
         pool: &PgPool,
         chat_id: i64,
@@ -3113,5 +3244,120 @@ pub mod night_mode {
         .execute(pool)
         .await?;
         Ok(())
+    }
+}
+
+/// Normalized membership rows (`chat_members`), written on join/leave.
+pub mod chat_members {
+    use super::*;
+
+    pub async fn add(pool: &PgPool, chat_id: i64, user_id: i64) -> R<()> {
+        sqlx::query(
+            "INSERT INTO chat_members (chat_id, user_id) VALUES ($1, $2) \
+             ON CONFLICT (chat_id, user_id) DO NOTHING",
+        )
+        .bind(chat_id)
+        .bind(user_id)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn remove(pool: &PgPool, chat_id: i64, user_id: i64) -> R<bool> {
+        let res = sqlx::query("DELETE FROM chat_members WHERE chat_id = $1 AND user_id = $2")
+            .bind(chat_id)
+            .bind(user_id)
+            .execute(pool)
+            .await?;
+        Ok(res.rows_affected() > 0)
+    }
+
+    pub async fn count(pool: &PgPool, chat_id: i64) -> R<i64> {
+        let row: (i64,) = sqlx::query_as("SELECT count(*) FROM chat_members WHERE chat_id = $1")
+            .bind(chat_id)
+            .fetch_one(pool)
+            .await?;
+        Ok(row.0)
+    }
+}
+
+/// Weekly backup delivery settings.
+pub mod backup_cfg {
+    use super::*;
+
+    pub async fn set_enabled(pool: &PgPool, chat_id: i64, on: bool) -> R<()> {
+        sqlx::query(
+            "INSERT INTO backup_settings (chat_id, enabled, updated_at) VALUES ($1, $2, now()) \
+             ON CONFLICT (chat_id) DO UPDATE SET enabled = EXCLUDED.enabled, updated_at = now()",
+        )
+        .bind(chat_id)
+        .bind(on)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn enabled(pool: &PgPool, chat_id: i64) -> R<bool> {
+        let row: Option<(bool,)> =
+            sqlx::query_as("SELECT enabled FROM backup_settings WHERE chat_id = $1")
+                .bind(chat_id)
+                .fetch_optional(pool)
+                .await?;
+        Ok(row.map(|r| r.0).unwrap_or(false))
+    }
+
+    /// Chats whose weekly backup is due.
+    pub async fn due(pool: &PgPool) -> R<Vec<i64>> {
+        let rows: Vec<(i64,)> = sqlx::query_as(
+            "SELECT chat_id FROM backup_settings WHERE enabled = true \
+             AND (last_sent_at IS NULL OR last_sent_at < now() - interval '7 days') LIMIT 20",
+        )
+        .fetch_all(pool)
+        .await?;
+        Ok(rows.into_iter().map(|r| r.0).collect())
+    }
+
+    pub async fn mark(pool: &PgPool, chat_id: i64) -> R<()> {
+        sqlx::query("UPDATE backup_settings SET last_sent_at = now() WHERE chat_id = $1")
+            .bind(chat_id)
+            .execute(pool)
+            .await?;
+        Ok(())
+    }
+}
+
+/// Messages that must stay pinned.
+pub mod permapins {
+    use super::*;
+
+    pub async fn add(pool: &PgPool, chat_id: i64, message_id: i64) -> R<()> {
+        sqlx::query(
+            "INSERT INTO permapins (chat_id, message_id) VALUES ($1, $2) \
+             ON CONFLICT (chat_id, message_id) DO NOTHING",
+        )
+        .bind(chat_id)
+        .bind(message_id)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn remove(pool: &PgPool, chat_id: i64, message_id: i64) -> R<bool> {
+        let res = sqlx::query("DELETE FROM permapins WHERE chat_id = $1 AND message_id = $2")
+            .bind(chat_id)
+            .bind(message_id)
+            .execute(pool)
+            .await?;
+        Ok(res.rows_affected() > 0)
+    }
+
+    pub async fn list(pool: &PgPool, chat_id: i64) -> R<Vec<i64>> {
+        let rows: Vec<(i64,)> = sqlx::query_as(
+            "SELECT message_id FROM permapins WHERE chat_id = $1 ORDER BY created_at DESC LIMIT 20",
+        )
+        .bind(chat_id)
+        .fetch_all(pool)
+        .await?;
+        Ok(rows.into_iter().map(|r| r.0).collect())
     }
 }

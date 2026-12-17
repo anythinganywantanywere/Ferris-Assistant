@@ -423,6 +423,44 @@ pub async fn on_run_callback(bot: Bot, q: CallbackQuery, state: BotState) -> Han
     }
 }
 
+/// Inline mode: `@bot <query>` answers with matching command cards.
+/// Requires inline mode to be enabled for the bot in BotFather.
+pub async fn on_inline_query(bot: Bot, q: InlineQuery) -> HandlerResult {
+    use teloxide::types::{
+        InlineQueryResult, InlineQueryResultArticle, InputMessageContent, InputMessageContentText,
+    };
+    let query = q.query.trim().to_lowercase();
+    let mut results: Vec<InlineQueryResult> = Vec::new();
+    let cards: Vec<(&str, &str, String)> = if query.is_empty() {
+        vec![
+            ("help", "Ferris — command list", "/help".to_string()),
+            ("ping", "Ping", "/ping".to_string()),
+            ("stats", "Bot stats", "/stats".to_string()),
+        ]
+    } else {
+        help_catalog::search(&query)
+            .into_iter()
+            .take(10)
+            .map(|c| {
+                (
+                    c.name,
+                    c.desc,
+                    format!("/{} — {}\nUsage: {}", c.name, c.desc, c.usage),
+                )
+            })
+            .collect()
+    };
+    for (id, title, text) in cards {
+        results.push(InlineQueryResult::Article(InlineQueryResultArticle::new(
+            id.to_string(),
+            title.to_string(),
+            InputMessageContent::Text(InputMessageContentText::new(text)),
+        )));
+    }
+    let _ = bot.answer_inline_query(q.id, results).cache_time(30).await;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -87,6 +87,13 @@ pub async fn fedinfo(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
     Ok(())
 }
 
+/// Mirror a federation action to the federation's log channel when set.
+async fn fed_log(bot: &Bot, state: &BotState, fed_id: &str, text: String) {
+    if let Ok(Some(ch)) = repo::fed_extra::fed_log_chat(&state.pool, fed_id).await {
+        let _ = bot.send_message(ChatId(ch), text).await;
+    }
+}
+
 pub async fn fban(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerResult {
     if !util::admin_guard(&bot, &state, &msg, &me, true).await {
         return Ok(());
@@ -115,6 +122,17 @@ pub async fn fban(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerRes
         }
     }
     let banned_s = banned.to_string();
+    fed_log(
+        &bot,
+        &state,
+        &fed_id,
+        format!(
+            "[fban] {uid} ({}) by {admin_id} in {chat_id}: {}",
+            util::esc(&name),
+            util::esc(&args)
+        ),
+    )
+    .await;
     util::send_t(
         &bot,
         &state,
@@ -141,6 +159,14 @@ pub async fn unfban(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerR
         return Ok(());
     };
     if repo::federations::unban(&state.pool, &fed_id, uid).await? {
+        let by = msg.from.as_ref().map(|u| u.id.0 as i64).unwrap_or(0);
+        fed_log(
+            &bot,
+            &state,
+            &fed_id,
+            format!("[unfban] {uid} ({}) by {by}", util::esc(&name)),
+        )
+        .await;
         util::send_t(&bot, &state, &msg, "unfban_done", &[&name]).await?;
     } else {
         util::send_t(&bot, &state, &msg, "unfban_none", &[&name]).await?;

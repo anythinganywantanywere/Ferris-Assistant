@@ -40,6 +40,9 @@ pub struct Note {
     pub chat_id: i64,
     pub note_name: String,
     pub note_content: Option<String>,
+    pub file_id: Option<String>,
+    pub msg_type: Option<i64>,
+    pub buttons: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
@@ -48,6 +51,10 @@ pub struct Filter {
     pub chat_id: i64,
     pub keyword: String,
     pub filter_reply: Option<String>,
+    pub file_id: Option<String>,
+    pub msg_type: Option<i64>,
+    pub buttons: Option<serde_json::Value>,
+    pub nonotif: Option<bool>,
 }
 
 #[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
@@ -56,6 +63,7 @@ pub struct Rule {
     pub chat_id: i64,
     pub rules: Option<String>,
     pub private: Option<bool>,
+    pub rules_btn: Option<String>,
 }
 
 #[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
@@ -63,6 +71,7 @@ pub struct Lock {
     pub chat_id: i64,
     pub lock_type: String,
     pub locked: Option<bool>,
+    pub new_only: Option<bool>,
 }
 
 #[derive(Debug, Clone, FromRow, Serialize, Deserialize)]

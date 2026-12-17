@@ -44,3 +44,4 @@ welcomebtn_cleared = Tombol welcome dihapus.
 welcomebtn_usage = Pemakaian: /welcomebtn add <label> | <url> — atau /welcomebtn clear, /welcomebtn list.
 welcomebtn_full = Pesan welcome maksimal 8 tombol.
 welcomebtn_added = Tombol '{$a0}' ditambahkan ke pesan welcome.
+rules_private = Aturan bersifat privat — tanya admin.

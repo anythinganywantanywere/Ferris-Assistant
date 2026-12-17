@@ -122,3 +122,17 @@ welcomebtn_header = Tombol {$a0}:
 welcomebtn_remove_none = Tidak ada tombol #{$a0}.
 welcomebtn_removed = Tombol #{$a0} dihapus.
 export_ok = Backup dilampirkan (pengaturan, greeting, auto-mod, captcha, spam, log).
+top_header = <b>Member teratas</b> — {$a0}
+top_empty = Belum ada pesan yang dihitung hari ini.
+rank_line = {$a0}: #{$a1} hari ini dengan {$a2} pesan.
+poll_usage = Pemakaian: /poll <pertanyaan> | <pilihan> | <pilihan> [| …]
+poll_too_many = Poll maksimal 10 pilihan.
+purgeuser_ok = {$a1} pesan terakhir dari {$a0} dihapus.
+purgeuser_none = Tidak ada pesan terakhir dari {$a0} di buffer.
+greet_status = auto-delete {$a0}: {$a1} ({$a2} detik)
+greet_timer_set = auto-delete {$a0} diatur ke {$a1} detik (0 = mati).
+greet_usage = Pemakaian: /greet [welcome|goodbye] [timer <detik|off>|status]
+backup_status = backup mingguan: {$a0}
+backup_sent = Backup terkirim.
+backup_usage = Pemakaian: /backup [on|off|now]
+digest_peak = jam tersibuk: {$a0}

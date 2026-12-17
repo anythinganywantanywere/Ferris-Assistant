@@ -6,7 +6,7 @@ use chrono::{Timelike, Utc};
 use ferris_db::PgPool;
 use ferris_db::repo;
 use teloxide::prelude::*;
-use teloxide::types::ParseMode;
+use teloxide::types::{InputFile, ParseMode};
 
 pub fn spawn(bot: Bot, pool: PgPool) {
     tokio::spawn(async move {
@@ -25,6 +25,7 @@ pub fn spawn(bot: Bot, pool: PgPool) {
                     ferris_bot::stats::flush(&pool).await;
                     night_mode(&pool).await;
                     digest(&bot, &pool).await;
+                    backups(&bot, &pool).await;
                     recurring(&bot, &pool).await;
                     let _: Result<bool, _> =
                         sqlx::query_scalar("SELECT pg_advisory_unlock(99001122)")
@@ -105,9 +106,16 @@ async fn digest(bot: &Bot, pool: &PgPool) {
                 .collect::<Vec<_>>()
                 .join(", ")
         };
+        let peak = repo::chat_stats::peak_hour(pool, chat_id, &day)
+            .await
+            .ok()
+            .flatten()
+            .map(|(h, n)| format!("{h:02}:00 ({n})"))
+            .unwrap_or_else(|| "-".to_string());
         let text = format!(
-            "{}\n{}",
+            "{}\n{}\n{}",
             ferris_bot::i18n::t(&lang, "digest_header"),
+            ferris_bot::i18n::tf(&lang, "digest_peak", &[&peak]),
             ferris_bot::i18n::tf(
                 &lang,
                 "digest_body",
@@ -127,6 +135,36 @@ async fn digest(bot: &Bot, pool: &PgPool) {
             .is_ok()
         {
             let _ = repo::tasks_cfg::digest_mark(pool, chat_id).await;
+        }
+    }
+}
+
+/// Weekly settings backup to the chat's log channel.
+async fn backups(bot: &Bot, pool: &PgPool) {
+    let Ok(due) = repo::backup_cfg::due(pool).await else {
+        return;
+    };
+    for chat_id in due {
+        let target = repo::logchannels::get(pool, chat_id)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or(chat_id);
+        let Ok(backup) = ferris_bot::cmd_ferris::build_backup(pool, chat_id).await else {
+            continue;
+        };
+        let Ok(bytes) = serde_json::to_vec_pretty(&backup) else {
+            continue;
+        };
+        if bot
+            .send_document(
+                ChatId(target),
+                InputFile::memory(bytes).file_name("ferris-backup.json"),
+            )
+            .await
+            .is_ok()
+        {
+            let _ = repo::backup_cfg::mark(pool, chat_id).await;
         }
     }
 }

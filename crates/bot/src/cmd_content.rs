@@ -1,5 +1,7 @@
 //! Content commands: notes, filters, rules, welcome/goodbye, plus watchers.
 
+use std::time::Duration;
+
 use ferris_db::repo;
 use teloxide::prelude::*;
 use teloxide::types::{FileId, InlineKeyboardButton, InlineKeyboardMarkup, InputFile, Me};
@@ -147,19 +149,46 @@ pub async fn save(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerRes
         util::send_t(&bot, &state, &msg, "note_usage", &[]).await?;
         return Ok(());
     }
-    let content = if !rest.is_empty() {
+    let reply = msg.reply_to_message();
+    let media = reply.and_then(media_of);
+    let raw = if !rest.is_empty() {
         rest
-    } else if let Some(rep) = msg.reply_to_message() {
-        rep.text().unwrap_or("").to_string()
+    } else if let Some(rep) = reply {
+        rep.text()
+            .or_else(|| rep.caption())
+            .unwrap_or("")
+            .to_string()
     } else {
         String::new()
     };
-    if content.is_empty() {
+    let (content, buttons) = parse_buttons(&raw);
+    if content.is_empty() && media.is_none() {
         util::send_t(&bot, &state, &msg, "note_usage", &[]).await?;
         return Ok(());
     }
     let name = name.to_lowercase();
-    repo::notes::save(&state.pool, msg.chat.id.0, &name, &content).await?;
+    let (file_id, msg_type) = match &media {
+        Some((fid, kind)) => {
+            let t = match *kind {
+                "photo" => 1,
+                "video" => 2,
+                "animation" => 3,
+                _ => 4,
+            };
+            (Some(fid.as_str()), Some(t))
+        }
+        None => (None, None),
+    };
+    repo::notes::save_media(
+        &state.pool,
+        msg.chat.id.0,
+        &name,
+        &content,
+        file_id,
+        msg_type,
+        buttons.as_ref(),
+    )
+    .await?;
     util::send_t(&bot, &state, &msg, "note_saved", &[&util::esc(&name)]).await?;
     Ok(())
 }
@@ -173,7 +202,19 @@ pub async fn get(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
     match repo::notes::get(&state.pool, msg.chat.id.0, &name).await? {
         Some(n) => {
             let text = n.note_content.unwrap_or_default();
-            bot.send_message(msg.chat.id, text).await?;
+            if text.trim().is_empty() && n.file_id.is_none() {
+                util::send_t(&bot, &state, &msg, "note_not_found", &[&util::esc(&name)]).await?;
+                return Ok(());
+            }
+            send_greeting(
+                &bot,
+                msg.chat.id,
+                &text,
+                n.file_id.as_deref(),
+                n.msg_type,
+                n.buttons.as_ref(),
+            )
+            .await?;
         }
         None => util::send_t(&bot, &state, &msg, "note_not_found", &[&util::esc(&name)]).await?,
     }
@@ -214,19 +255,47 @@ pub async fn filter(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerR
     }
     let args = util::args_of(&msg);
     let (keyword, rest) = split_first(&args);
-    let reply = if !rest.is_empty() {
+    let reply = msg.reply_to_message();
+    let media = reply.and_then(media_of);
+    let raw = if !rest.is_empty() {
         rest
-    } else if let Some(rep) = msg.reply_to_message() {
-        rep.text().unwrap_or("").to_string()
+    } else if let Some(rep) = reply {
+        rep.text()
+            .or_else(|| rep.caption())
+            .unwrap_or("")
+            .to_string()
     } else {
         String::new()
     };
-    if keyword.is_empty() || reply.is_empty() {
+    let (reply_text, buttons) = parse_buttons(&raw);
+    if keyword.is_empty() || (reply_text.is_empty() && media.is_none()) {
         util::send_t(&bot, &state, &msg, "filter_usage", &[]).await?;
         return Ok(());
     }
     let keyword = keyword.to_lowercase();
-    repo::filters::save(&state.pool, msg.chat.id.0, &keyword, &reply).await?;
+    let (file_id, msg_type) = match &media {
+        Some((fid, kind)) => {
+            let t = match *kind {
+                "photo" => 1,
+                "video" => 2,
+                "animation" => 3,
+                _ => 4,
+            };
+            (Some(fid.as_str()), Some(t))
+        }
+        None => (None, None),
+    };
+    repo::filters::save_media(
+        &state.pool,
+        msg.chat.id.0,
+        &keyword,
+        &reply_text,
+        file_id,
+        msg_type,
+        buttons.as_ref(),
+        false,
+    )
+    .await?;
     util::send_t(&bot, &state, &msg, "filter_saved", &[&util::esc(&keyword)]).await?;
     Ok(())
 }
@@ -297,8 +366,19 @@ pub async fn setrules(bot: Bot, msg: Message, state: BotState, me: Me) -> Handle
 pub async fn rules(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
     match repo::rules::get(&state.pool, msg.chat.id.0).await? {
         Some(r) if r.rules.as_deref().is_some_and(|s| !s.trim().is_empty()) => {
-            bot.send_message(msg.chat.id, r.rules.unwrap_or_default())
-                .await?;
+            if r.private.unwrap_or(false) {
+                let uid = msg.from.as_ref().map(|u| u.id.0 as i64).unwrap_or(0);
+                if !util::is_admin(&bot, &state, msg.chat.id.0, uid).await {
+                    util::send_t(&bot, &state, &msg, "rules_private", &[]).await?;
+                    return Ok(());
+                }
+            }
+            let text = r.rules.unwrap_or_default();
+            let mut req = bot.send_message(msg.chat.id, text);
+            if let Some(kb) = r.rules_btn.as_deref().and_then(rules_keyboard) {
+                req = req.reply_markup(kb);
+            }
+            req.await?;
         }
         _ => util::send_t(&bot, &state, &msg, "rules_none", &[]).await?,
     }
@@ -528,6 +608,58 @@ pub async fn welcomebtn(bot: Bot, msg: Message, state: BotState, me: Me) -> Hand
     Ok(())
 }
 
+/// Delete a greeting message after `secs` seconds (0 = keep it).
+fn schedule_delete(bot: &Bot, chat_id: ChatId, msg_id: teloxide::types::MessageId, secs: i32) {
+    if secs <= 0 {
+        return;
+    }
+    let bot = bot.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(secs as u64)).await;
+        let _ = bot.delete_message(chat_id, msg_id).await;
+    });
+}
+
+/// Pull `[btn] Label | https://url` lines out of saved text and turn them into
+/// an inline keyboard. Returns the remaining text and the buttons.
+pub fn parse_buttons(content: &str) -> (String, Option<serde_json::Value>) {
+    let mut text_lines: Vec<&str> = Vec::new();
+    let mut buttons: Vec<serde_json::Value> = Vec::new();
+    for line in content.lines() {
+        let trimmed = line.trim_start();
+        if let Some(rest) = trimmed.strip_prefix("[btn] ")
+            && let Some((label, url)) = rest.split_once('|')
+        {
+            let label = label.trim();
+            let url = url.trim();
+            if !label.is_empty() && (url.starts_with("https://") || url.starts_with("http://")) {
+                buttons.push(serde_json::json!({"text": label, "url": url}));
+                continue;
+            }
+        }
+        text_lines.push(line);
+    }
+    let text = text_lines.join("\n").trim().to_string();
+    let buttons = if buttons.is_empty() {
+        None
+    } else {
+        Some(serde_json::json!(buttons))
+    };
+    (text, buttons)
+}
+
+/// Build a one-button keyboard from `Label | url` (or a bare URL).
+pub fn rules_keyboard(btn: &str) -> Option<InlineKeyboardMarkup> {
+    let (label, url) = match btn.split_once('|') {
+        Some((l, u)) => (l.trim().to_string(), u.trim().to_string()),
+        None => ("Rules".to_string(), btn.trim().to_string()),
+    };
+    let url = url.parse().ok()?;
+    Some(InlineKeyboardMarkup::new(vec![vec![
+        InlineKeyboardButton::url(label, url),
+    ]]))
+}
+
 /// Send the welcome configured for this chat (text, media, buttons).
 pub async fn deliver_welcome(
     bot: &Bot,
@@ -559,6 +691,10 @@ pub async fn deliver_welcome(
         g.welcome_btns.as_ref(),
     )
     .await?;
+    let delay = repo::greetings::delete_after(&state.pool, chat_id, "welcome")
+        .await
+        .unwrap_or(0);
+    schedule_delete(bot, msg.chat.id, sent.id, delay);
     if repo::features_extra::greeting_flag(&state.pool, chat_id, "welcome_clean_old")
         .await
         .unwrap_or(false)
@@ -596,6 +732,9 @@ pub async fn on_join(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
 /// Watcher: member left → goodbye message (if enabled).
 pub async fn on_leave(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
     let chat_id = msg.chat.id.0;
+    if let Some(left) = msg.left_chat_member() {
+        let _ = repo::chat_members::remove(&state.pool, chat_id, left.id.0 as i64).await;
+    }
     if let Ok((true, _)) = repo::ferris::cleaner_get(&state.pool, chat_id).await {
         let _ = bot.delete_message(msg.chat.id, msg.id).await;
         return Ok(());
@@ -627,6 +766,10 @@ pub async fn on_leave(bot: Bot, msg: Message, state: BotState) -> HandlerResult 
             g.goodbye_btns.as_ref(),
         )
         .await?;
+        let delay = repo::greetings::delete_after(&state.pool, chat_id, "goodbye")
+            .await
+            .unwrap_or(0);
+        schedule_delete(&bot, msg.chat.id, sent.id, delay);
         if repo::features_extra::greeting_flag(&state.pool, chat_id, "goodbye_clean_old")
             .await
             .unwrap_or(false)
@@ -679,7 +822,15 @@ pub async fn on_text(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
                     ),
                 )
                 .replace("{chat}", &util::esc(msg.chat.title().unwrap_or("")));
-            bot.send_message(msg.chat.id, formatted).await?;
+            send_greeting(
+                &bot,
+                msg.chat.id,
+                &formatted,
+                n.file_id.as_deref(),
+                n.msg_type,
+                n.buttons.as_ref(),
+            )
+            .await?;
             return Ok(());
         }
     }
@@ -694,9 +845,17 @@ pub async fn on_text(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
         for f in list {
             let kw = f.keyword.to_lowercase();
             if tokens.iter().any(|t| *t == kw)
-                && let Some(reply) = f.filter_reply
+                && (f.filter_reply.as_deref().is_some_and(|r| !r.is_empty()) || f.file_id.is_some())
             {
-                bot.send_message(msg.chat.id, reply).await?;
+                send_greeting(
+                    &bot,
+                    msg.chat.id,
+                    f.filter_reply.as_deref().unwrap_or(""),
+                    f.file_id.as_deref(),
+                    f.msg_type,
+                    f.buttons.as_ref(),
+                )
+                .await?;
                 break;
             }
         }

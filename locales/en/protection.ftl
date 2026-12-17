@@ -30,3 +30,5 @@ automod_allow_remove = {$a0} removed from the allowed domains.
 automod_allow_none = The domain allowlist is empty.
 automod_link = Links from new members are not allowed here.
 automod_forward = Forwards from new members are not allowed here.
+captcha_retry_hint = Wrong answer. You can try again.
+captcha_retry_button = Try again

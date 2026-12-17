@@ -317,13 +317,13 @@ pub async fn captchaclear(bot: Bot, msg: Message, state: BotState, me: Me) -> Ha
     if !util::admin_guard(&bot, &state, &msg, &me, false).await {
         return Ok(());
     }
-    let n = repo::ferris_extra::captcha_clear(&state.pool, msg.chat.id.0).await?;
+    let n = crate::cmd_protect::clear_pending(msg.chat.id.0);
     util::send_t(&bot, &state, &msg, "captchaclear_ok", &[&n.to_string()]).await?;
     Ok(())
 }
 
 pub async fn captchapending(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
-    let n = repo::ferris_extra::captcha_pending(&state.pool, msg.chat.id.0).await?;
+    let n = crate::cmd_protect::pending_count(msg.chat.id.0);
     util::send_t(&bot, &state, &msg, "captchapending_ok", &[&n.to_string()]).await?;
     Ok(())
 }

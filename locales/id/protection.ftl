@@ -30,3 +30,5 @@ automod_allow_remove = {$a0} dihapus dari domain yang diizinkan.
 automod_allow_none = Daftar domain yang diizinkan masih kosong.
 automod_link = Link dari member baru tidak diizinkan di sini.
 automod_forward = Forward dari member baru tidak diizinkan di sini.
+captcha_retry_hint = Jawaban salah. Kamu bisa coba lagi.
+captcha_retry_button = Coba lagi

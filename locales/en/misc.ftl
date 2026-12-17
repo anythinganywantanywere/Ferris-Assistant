@@ -122,3 +122,17 @@ welcomebtn_header = {$a0} buttons:
 welcomebtn_remove_none = No button #{$a0}.
 welcomebtn_removed = Button #{$a0} removed.
 export_ok = Backup attached (settings, greetings, auto-mod, captcha, spam, logs).
+top_header = <b>Top members</b> — {$a0}
+top_empty = No messages counted yet today.
+rank_line = {$a0}: #{$a1} today with {$a2} messages.
+poll_usage = Usage: /poll <question> | <option> | <option> [| …]
+poll_too_many = A poll can have at most 10 options.
+purgeuser_ok = Deleted {$a1} recent messages from {$a0}.
+purgeuser_none = No recent messages from {$a0} in my buffer.
+greet_status = {$a0} auto-delete: {$a1} ({$a2}s)
+greet_timer_set = {$a0} auto-delete set to {$a1} seconds (0 = off).
+greet_usage = Usage: /greet [welcome|goodbye] [timer <seconds|off>|status]
+backup_status = weekly backup: {$a0}
+backup_sent = Backup sent.
+backup_usage = Usage: /backup [on|off|now]
+digest_peak = busiest hour: {$a0}
