@@ -6,9 +6,9 @@ use crate::DbError;
 use crate::models::*;
 
 pub use crate::repo_more::{
-    antiflood, antispam_cfg, automod, bans, captcha, captcha_cfg, features_extra, fed_extra,
-    fed_join, federations, ferris, ferris_extra, ferris_extra2, greetings, logchannels, pins,
-    reports, settings_toggle, spam_alerts, tasks_cfg,
+    Snapshot, antiflood, antispam_cfg, automod, bans, captcha, captcha_cfg, chat_stats,
+    features_extra, fed_extra, fed_join, federations, ferris, ferris_extra, ferris_extra2,
+    greetings, logchannels, night_mode, pins, reports, settings_toggle, spam_alerts, tasks_cfg,
 };
 
 type R<T> = Result<T, DbError>;

@@ -422,46 +422,59 @@ pub async fn resetgoodbye(bot: Bot, msg: Message, state: BotState, me: Me) -> Ha
     Ok(())
 }
 
-/// `/welcomebtn [add <label> | <url> | clear]` — inline buttons on the welcome.
+/// `/welcomebtn [welcome|goodbye] [add <label> | <url> | remove <n> | clear]`
+/// manages the inline buttons under a greeting.
 pub async fn welcomebtn(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerResult {
     if !util::admin_guard(&bot, &state, &msg, &me, false).await {
         return Ok(());
     }
     let chat_id = msg.chat.id.0;
+    let args = util::args_of(&msg);
+    let (first, rest) = split_first(&args);
+    let (kind, rest) = match first.to_ascii_lowercase().as_str() {
+        "welcome" => ("welcome", rest),
+        "goodbye" => ("goodbye", rest),
+        _ => ("welcome", args.clone()),
+    };
+    let (action, payload) = split_first(&rest);
     let g = repo::greetings::get(&state.pool, chat_id).await?;
     let current: Vec<serde_json::Value> = g
         .as_ref()
-        .and_then(|g| g.welcome_btns.as_ref())
+        .and_then(|g| {
+            if kind == "welcome" {
+                g.welcome_btns.as_ref()
+            } else {
+                g.goodbye_btns.as_ref()
+            }
+        })
         .and_then(|v| v.as_array())
         .cloned()
         .unwrap_or_default();
-    let args = util::args_of(&msg);
-    let (sub, rest) = split_first(&args);
-    match sub.to_ascii_lowercase().as_str() {
+    match action.to_ascii_lowercase().as_str() {
         "" | "list" => {
             if current.is_empty() {
-                util::send_t(&bot, &state, &msg, "welcomebtn_none", &[]).await?;
+                util::send_t(&bot, &state, &msg, "welcomebtn_none", &[kind]).await?;
             } else {
-                let lines: Vec<String> = current
-                    .iter()
-                    .map(|b| {
-                        format!(
-                            "• {} → {}",
-                            b.get("text").and_then(|t| t.as_str()).unwrap_or("?"),
-                            b.get("url").and_then(|u| u.as_str()).unwrap_or("?")
-                        )
-                    })
-                    .collect();
-                bot.send_message(msg.chat.id, lines.join("\n")).await?;
+                let lang = util::lang_for(&state, &msg).await;
+                let mut out = crate::i18n::tf(&lang, "welcomebtn_header", &[kind]);
+                for (i, b) in current.iter().enumerate() {
+                    out.push_str(&format!(
+                        "\n{}. {} → {}",
+                        i + 1,
+                        b.get("text").and_then(|t| t.as_str()).unwrap_or("?"),
+                        b.get("url").and_then(|u| u.as_str()).unwrap_or("?")
+                    ));
+                }
+                bot.send_message(msg.chat.id, out).await?;
             }
         }
         "clear" => {
-            repo::greetings::set_buttons(&state.pool, chat_id, "welcome", &serde_json::json!([]))
+            repo::greetings::set_buttons(&state.pool, chat_id, kind, &serde_json::json!([]))
                 .await?;
-            util::send_t(&bot, &state, &msg, "welcomebtn_cleared", &[]).await?;
+            util::send_t(&bot, &state, &msg, "welcomebtn_cleared", &[kind]).await?;
         }
         "add" => {
-            let Some((label, url)) = rest.split_once('|') else {
+            let Some((label, url)) = payload.split_once('|') else {
                 util::send_t(&bot, &state, &msg, "welcomebtn_usage", &[]).await?;
                 return Ok(());
             };
@@ -477,9 +490,38 @@ pub async fn welcomebtn(bot: Bot, msg: Message, state: BotState, me: Me) -> Hand
             }
             let mut next = current;
             next.push(serde_json::json!({"text": label, "url": url}));
-            repo::greetings::set_buttons(&state.pool, chat_id, "welcome", &serde_json::json!(next))
+            repo::greetings::set_buttons(&state.pool, chat_id, kind, &serde_json::json!(next))
                 .await?;
             util::send_t(&bot, &state, &msg, "welcomebtn_added", &[label]).await?;
+        }
+        "remove" | "del" => {
+            let Ok(idx) = payload.trim().parse::<usize>() else {
+                util::send_t(&bot, &state, &msg, "welcomebtn_usage", &[]).await?;
+                return Ok(());
+            };
+            if idx == 0 || idx > current.len() {
+                util::send_t(
+                    &bot,
+                    &state,
+                    &msg,
+                    "welcomebtn_remove_none",
+                    &[&idx.to_string()],
+                )
+                .await?;
+                return Ok(());
+            }
+            let mut next = current;
+            next.remove(idx - 1);
+            repo::greetings::set_buttons(&state.pool, chat_id, kind, &serde_json::json!(next))
+                .await?;
+            util::send_t(
+                &bot,
+                &state,
+                &msg,
+                "welcomebtn_removed",
+                &[&idx.to_string()],
+            )
+            .await?;
         }
         _ => util::send_t(&bot, &state, &msg, "welcomebtn_usage", &[]).await?,
     }

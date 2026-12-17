@@ -157,14 +157,14 @@ pub mod greetings {
         media_type: &str,
     ) -> R<()> {
         let sql = if kind == "welcome" {
-            "INSERT INTO greetings (chat_id, welcome_enabled, welcome_file_id, welcome_type, created_at, updated_at) \
-             VALUES ($1, true, $2, $3, now(), now()) \
+            "INSERT INTO greetings (chat_id, welcome_enabled, goodbye_enabled, welcome_file_id, welcome_type, created_at, updated_at) \
+             VALUES ($1, true, false, $2, $3, now(), now()) \
              ON CONFLICT (chat_id) DO UPDATE SET welcome_enabled = true, \
                welcome_file_id = EXCLUDED.welcome_file_id, welcome_type = EXCLUDED.welcome_type, \
                updated_at = now()"
         } else {
-            "INSERT INTO greetings (chat_id, goodbye_enabled, goodbye_file_id, goodbye_type, created_at, updated_at) \
-             VALUES ($1, true, $2, $3, now(), now()) \
+            "INSERT INTO greetings (chat_id, welcome_enabled, goodbye_enabled, goodbye_file_id, goodbye_type, created_at, updated_at) \
+             VALUES ($1, false, true, $2, $3, now(), now()) \
              ON CONFLICT (chat_id) DO UPDATE SET goodbye_enabled = true, \
                goodbye_file_id = EXCLUDED.goodbye_file_id, goodbye_type = EXCLUDED.goodbye_type, \
                updated_at = now()"
@@ -222,8 +222,8 @@ pub mod greetings {
 
     pub async fn set_welcome(pool: &PgPool, chat_id: i64, text: &str) -> R<()> {
         sqlx::query(
-            "INSERT INTO greetings (chat_id, welcome_enabled, welcome_text, created_at, updated_at) \
-             VALUES ($1, true, $2, now(), now()) \
+            "INSERT INTO greetings (chat_id, welcome_enabled, goodbye_enabled, welcome_text, created_at, updated_at) \
+             VALUES ($1, true, false, $2, now(), now()) \
              ON CONFLICT (chat_id) DO UPDATE SET welcome_enabled = true, \
                welcome_text = EXCLUDED.welcome_text, updated_at = now()",
         )
@@ -247,8 +247,8 @@ pub mod greetings {
 
     pub async fn set_goodbye(pool: &PgPool, chat_id: i64, text: &str) -> R<()> {
         sqlx::query(
-            "INSERT INTO greetings (chat_id, goodbye_enabled, goodbye_text, created_at, updated_at) \
-             VALUES ($1, true, $2, now(), now()) \
+            "INSERT INTO greetings (chat_id, welcome_enabled, goodbye_enabled, goodbye_text, created_at, updated_at) \
+             VALUES ($1, false, true, $2, now(), now()) \
              ON CONFLICT (chat_id) DO UPDATE SET goodbye_enabled = true, \
                goodbye_text = EXCLUDED.goodbye_text, updated_at = now()",
         )
@@ -671,6 +671,29 @@ pub mod captcha_cfg {
         .await?;
         Ok(())
     }
+
+    /// When true, join requests are only auto-approved for approved users.
+    pub async fn get_join_requests(pool: &PgPool, chat_id: i64) -> R<bool> {
+        let row: Option<(bool,)> =
+            sqlx::query_as("SELECT join_requests FROM captcha_settings WHERE chat_id = $1")
+                .bind(chat_id)
+                .fetch_optional(pool)
+                .await?;
+        Ok(row.map(|r| r.0).unwrap_or(false))
+    }
+
+    pub async fn set_join_requests(pool: &PgPool, chat_id: i64, on: bool) -> R<()> {
+        sqlx::query(
+            "INSERT INTO captcha_settings (chat_id, join_requests, created_at, updated_at) \
+             VALUES ($1, $2, now(), now()) \
+             ON CONFLICT (chat_id) DO UPDATE SET join_requests = EXCLUDED.join_requests, updated_at = now()",
+        )
+        .bind(chat_id)
+        .bind(on)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
 }
 
 pub mod ferris {
@@ -1043,7 +1066,7 @@ pub mod ferris {
 
     pub async fn chat_stats_today(pool: &PgPool, chat_id: i64) -> R<(i64, i64, i64)> {
         let row = sqlx::query_as::<_, (i64, i64, i64)>(
-            "SELECT COALESCE(SUM(messages),0), COALESCE(SUM(joins),0), COALESCE(SUM(leaves),0) FROM chat_daily_stats WHERE chat_id = $1 AND day = to_char(CURRENT_DATE,'YYYY-MM-DD')",
+            "SELECT COALESCE(SUM(messages),0)::bigint, COALESCE(SUM(joins),0)::bigint, COALESCE(SUM(leaves),0)::bigint FROM chat_daily_stats WHERE chat_id = $1 AND day = to_char(CURRENT_DATE,'YYYY-MM-DD')",
         )
         .bind(chat_id)
         .fetch_one(pool)
@@ -1053,7 +1076,7 @@ pub mod ferris {
 
     pub async fn chat_messages_total(pool: &PgPool, chat_id: i64) -> R<i64> {
         let row = sqlx::query_as::<_, (i64,)>(
-            "SELECT COALESCE(SUM(messages),0) FROM chat_daily_stats WHERE chat_id = $1",
+            "SELECT COALESCE(SUM(messages),0)::bigint FROM chat_daily_stats WHERE chat_id = $1",
         )
         .bind(chat_id)
         .fetch_one(pool)
@@ -1424,6 +1447,129 @@ pub mod ferris_extra2 {
             .fetch_optional(pool)
             .await?;
         Ok(row.map(|r| r.0).unwrap_or(true))
+    }
+
+    /// Set one log category explicitly (used by `/import`).
+    pub async fn log_category_set(pool: &PgPool, chat_id: i64, cat: &str, on: bool) -> R<()> {
+        let sql = match cat {
+            "settings" => {
+                "UPDATE log_channels SET cat_settings = $2, updated_at = now() WHERE chat_id = $1"
+            }
+            "admin" => {
+                "UPDATE log_channels SET cat_admin = $2, updated_at = now() WHERE chat_id = $1"
+            }
+            "user" => {
+                "UPDATE log_channels SET cat_user = $2, updated_at = now() WHERE chat_id = $1"
+            }
+            "automated" => {
+                "UPDATE log_channels SET cat_automated = $2, updated_at = now() WHERE chat_id = $1"
+            }
+            "reports" => {
+                "UPDATE log_channels SET cat_reports = $2, updated_at = now() WHERE chat_id = $1"
+            }
+            "other" => {
+                "UPDATE log_channels SET cat_other = $2, updated_at = now() WHERE chat_id = $1"
+            }
+            "warns" => {
+                "UPDATE log_channels SET cat_warns = $2, updated_at = now() WHERE chat_id = $1"
+            }
+            _ => return Ok(()),
+        };
+        sqlx::query(sql)
+            .bind(chat_id)
+            .bind(on)
+            .execute(pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Whether `user_id` is on the chat's approved list.
+    pub async fn is_approved(pool: &PgPool, chat_id: i64, user_id: i64) -> R<bool> {
+        let row: (bool,) = sqlx::query_as(
+            "SELECT EXISTS(SELECT 1 FROM approved_users WHERE chat_id = $1 AND user_id = $2)",
+        )
+        .bind(chat_id)
+        .bind(user_id)
+        .fetch_one(pool)
+        .await?;
+        Ok(row.0)
+    }
+
+    /// (enabled, destination) for the daily digest.
+    pub async fn digest_get(pool: &PgPool, chat_id: i64) -> R<(bool, String)> {
+        let row: Option<(bool, String)> =
+            sqlx::query_as("SELECT enabled, destination FROM digest_settings WHERE chat_id = $1")
+                .bind(chat_id)
+                .fetch_optional(pool)
+                .await?;
+        Ok(row.unwrap_or((false, String::new())))
+    }
+
+    /// Update the digest switch and/or destination (`''`, `group` or `log`).
+    pub async fn digest_set(
+        pool: &PgPool,
+        chat_id: i64,
+        enabled: Option<bool>,
+        destination: Option<&str>,
+    ) -> R<()> {
+        if let Some(dest) = destination {
+            sqlx::query(
+                "INSERT INTO digest_settings (chat_id, destination, updated_at) VALUES ($1, $2, now()) \
+                 ON CONFLICT (chat_id) DO UPDATE SET destination = EXCLUDED.destination, updated_at = now()",
+            )
+            .bind(chat_id)
+            .bind(dest)
+            .execute(pool)
+            .await?;
+        }
+        if let Some(on) = enabled {
+            sqlx::query(
+                "INSERT INTO digest_settings (chat_id, enabled, updated_at) VALUES ($1, $2, now()) \
+                 ON CONFLICT (chat_id) DO UPDATE SET enabled = EXCLUDED.enabled, updated_at = now()",
+            )
+            .bind(chat_id)
+            .bind(on)
+            .execute(pool)
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// (enabled, duration_seconds) for probation.
+    pub async fn probation_get(pool: &PgPool, chat_id: i64) -> R<(bool, i32)> {
+        let row: Option<(bool, i32)> = sqlx::query_as(
+            "SELECT enabled, duration_seconds FROM probation_settings WHERE chat_id = $1",
+        )
+        .bind(chat_id)
+        .fetch_optional(pool)
+        .await?;
+        Ok(row.unwrap_or((false, 86_400)))
+    }
+
+    pub async fn probation_set(pool: &PgPool, chat_id: i64, enabled: bool, duration: i32) -> R<()> {
+        sqlx::query(
+            "INSERT INTO probation_settings (chat_id, enabled, duration_seconds) VALUES ($1, $2, $3) \
+             ON CONFLICT (chat_id) DO UPDATE SET enabled = EXCLUDED.enabled, \
+               duration_seconds = EXCLUDED.duration_seconds",
+        )
+        .bind(chat_id)
+        .bind(enabled)
+        .bind(duration)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn ephemeral_set(pool: &PgPool, chat_id: i64, on: bool) -> R<()> {
+        sqlx::query(
+            "INSERT INTO ephemeral_settings (chat_id, enabled) VALUES ($1, $2) \
+             ON CONFLICT (chat_id) DO UPDATE SET enabled = EXCLUDED.enabled",
+        )
+        .bind(chat_id)
+        .bind(on)
+        .execute(pool)
+        .await?;
+        Ok(())
     }
 
     pub async fn pin_toggle(pool: &PgPool, chat_id: i64, col: &str) -> R<bool> {
@@ -1814,6 +1960,46 @@ pub mod antispam_cfg {
         Ok(())
     }
 
+    /// Spam-database switches: enabled, action (`ban`/`mute`), cas, lols, shared.
+    pub async fn spamdb_set(
+        pool: &PgPool,
+        chat_id: i64,
+        enabled: bool,
+        action: &str,
+        cas: bool,
+        lols: bool,
+        shared: bool,
+    ) -> R<()> {
+        sqlx::query(
+            "INSERT INTO spam_db_settings (chat_id, enabled, action, check_cas, check_lols, check_shared) \
+             VALUES ($1, $2, $3, $4, $5, $6) \
+             ON CONFLICT (chat_id) DO UPDATE SET enabled = EXCLUDED.enabled, \
+               action = EXCLUDED.action, check_cas = EXCLUDED.check_cas, \
+               check_lols = EXCLUDED.check_lols, check_shared = EXCLUDED.check_shared",
+        )
+        .bind(chat_id)
+        .bind(enabled)
+        .bind(action)
+        .bind(cas)
+        .bind(lols)
+        .bind(shared || !(cas || lols || shared))
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn ai_set(pool: &PgPool, chat_id: i64, enabled: bool) -> R<()> {
+        sqlx::query(
+            "INSERT INTO ai_spam_settings (chat_id, enabled) VALUES ($1, $2) \
+             ON CONFLICT (chat_id) DO UPDATE SET enabled = EXCLUDED.enabled",
+        )
+        .bind(chat_id)
+        .bind(enabled)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
     /// Newest sample with its ids, for `/spamsamples list`.
     pub async fn samples_list(
         pool: &PgPool,
@@ -2146,6 +2332,28 @@ pub mod tasks_cfg {
             "DELETE FROM greetings WHERE chat_id = $1",
             "DELETE FROM antiflood_settings WHERE chat_id = $1",
             "DELETE FROM captcha_settings WHERE chat_id = $1",
+            "DELETE FROM blacklist_settings WHERE chat_id = $1",
+            "DELETE FROM sticker_bl WHERE chat_id = $1",
+            "DELETE FROM sticker_bl_settings WHERE chat_id = $1",
+            "DELETE FROM automod_settings WHERE chat_id = $1",
+            "DELETE FROM automod_exempt WHERE chat_id = $1",
+            "DELETE FROM spam_filter_settings WHERE chat_id = $1",
+            "DELETE FROM spam_db_settings WHERE chat_id = $1",
+            "DELETE FROM ai_spam_settings WHERE chat_id = $1",
+            "DELETE FROM spam_samples WHERE chat_id = $1",
+            "DELETE FROM spam_alerts WHERE chat_id = $1",
+            "DELETE FROM night_mode_settings WHERE chat_id = $1",
+            "DELETE FROM digest_settings WHERE chat_id = $1",
+            "DELETE FROM probation_settings WHERE chat_id = $1",
+            "DELETE FROM ephemeral_settings WHERE chat_id = $1",
+            "DELETE FROM cleaner_settings WHERE chat_id = $1",
+            "DELETE FROM warns_settings WHERE chat_id = $1",
+            "DELETE FROM warns_users WHERE chat_id = $1",
+            "DELETE FROM chat_daily_stats WHERE chat_id = $1",
+            "DELETE FROM chat_hourly_stats WHERE chat_id = $1",
+            "DELETE FROM chat_member_daily_stats WHERE chat_id = $1",
+            "DELETE FROM chat_command_daily WHERE chat_id = $1",
+            "DELETE FROM chat_join_log WHERE chat_id = $1",
         ] {
             let _ = sqlx::query(sql).bind(chat_id).execute(pool).await;
         }
@@ -2407,6 +2615,61 @@ pub mod automod {
         .await?;
         Ok(row.0)
     }
+
+    /// Users that auto-mod never touches in this chat.
+    pub async fn exempt_add(pool: &PgPool, chat_id: i64, user_id: i64, by: i64) -> R<()> {
+        sqlx::query(
+            "INSERT INTO automod_exempt (chat_id, user_id, added_by) VALUES ($1, $2, $3) \
+             ON CONFLICT (chat_id, user_id) DO NOTHING",
+        )
+        .bind(chat_id)
+        .bind(user_id)
+        .bind(by)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn exempt_remove(pool: &PgPool, chat_id: i64, user_id: i64) -> R<bool> {
+        let res = sqlx::query("DELETE FROM automod_exempt WHERE chat_id = $1 AND user_id = $2")
+            .bind(chat_id)
+            .bind(user_id)
+            .execute(pool)
+            .await?;
+        Ok(res.rows_affected() > 0)
+    }
+
+    pub async fn exempt_list(pool: &PgPool, chat_id: i64) -> R<Vec<i64>> {
+        let rows: Vec<(i64,)> = sqlx::query_as(
+            "SELECT user_id FROM automod_exempt WHERE chat_id = $1 ORDER BY user_id",
+        )
+        .bind(chat_id)
+        .fetch_all(pool)
+        .await?;
+        Ok(rows.into_iter().map(|r| r.0).collect())
+    }
+
+    pub async fn is_exempt(pool: &PgPool, chat_id: i64, user_id: i64) -> R<bool> {
+        let row: (bool,) = sqlx::query_as(
+            "SELECT EXISTS(SELECT 1 FROM automod_exempt WHERE chat_id = $1 AND user_id = $2)",
+        )
+        .bind(chat_id)
+        .bind(user_id)
+        .fetch_one(pool)
+        .await?;
+        Ok(row.0)
+    }
+
+    /// Drop join records older than `days` so the table cannot grow forever.
+    pub async fn purge_join_log(pool: &PgPool, days: i32) -> R<u64> {
+        let res = sqlx::query(
+            "DELETE FROM chat_join_log WHERE joined_at < now() - make_interval(days => $1)",
+        )
+        .bind(days.max(1))
+        .execute(pool)
+        .await?;
+        Ok(res.rows_affected())
+    }
 }
 
 /// Federation ban lookup used when a member joins a chat.
@@ -2500,24 +2763,24 @@ pub mod settings_toggle {
         // No settings row yet: create it with the switch already on.
         let insert = match key {
             "welcome" => {
-                "INSERT INTO greetings (chat_id, welcome_enabled, created_at, updated_at) \
-                 VALUES ($1, true, now(), now())"
+                "INSERT INTO greetings (chat_id, welcome_enabled, goodbye_enabled, created_at, updated_at) \
+                 VALUES ($1, true, false, now(), now())"
             }
             "goodbye" => {
-                "INSERT INTO greetings (chat_id, goodbye_enabled, created_at, updated_at) \
-                 VALUES ($1, true, now(), now())"
+                "INSERT INTO greetings (chat_id, welcome_enabled, goodbye_enabled, created_at, updated_at) \
+                 VALUES ($1, false, true, now(), now())"
             }
             "autoapprove" => {
-                "INSERT INTO greetings (chat_id, auto_approve, created_at, updated_at) \
-                 VALUES ($1, true, now(), now())"
+                "INSERT INTO greetings (chat_id, welcome_enabled, goodbye_enabled, auto_approve, created_at, updated_at) \
+                 VALUES ($1, false, false, true, now(), now())"
             }
             "cleanwelcome" => {
-                "INSERT INTO greetings (chat_id, welcome_clean_old, created_at, updated_at) \
-                 VALUES ($1, true, now(), now())"
+                "INSERT INTO greetings (chat_id, welcome_enabled, goodbye_enabled, welcome_clean_old, created_at, updated_at) \
+                 VALUES ($1, false, false, true, now(), now())"
             }
             "cleangoodbye" => {
-                "INSERT INTO greetings (chat_id, goodbye_clean_old, created_at, updated_at) \
-                 VALUES ($1, true, now(), now())"
+                "INSERT INTO greetings (chat_id, welcome_enabled, goodbye_enabled, goodbye_clean_old, created_at, updated_at) \
+                 VALUES ($1, false, false, true, now(), now())"
             }
             "captcha" => "INSERT INTO captcha_settings (chat_id, enabled) VALUES ($1, true)",
             "cleanservice" => {
@@ -2579,5 +2842,276 @@ pub mod settings_toggle {
             .fetch_optional(pool)
             .await?;
         Ok(row.map(|r| r.0).unwrap_or(false))
+    }
+
+    /// Every `/settings` switch in one round trip.
+    pub async fn snapshot(pool: &PgPool, chat_id: i64) -> R<Snapshot> {
+        let row: SnapshotRow = sqlx::query_as(
+            "SELECT \
+               COALESCE((SELECT welcome_enabled FROM greetings WHERE chat_id = $1), false) AS welcome, \
+               COALESCE((SELECT goodbye_enabled FROM greetings WHERE chat_id = $1), false) AS goodbye, \
+               COALESCE((SELECT auto_approve FROM greetings WHERE chat_id = $1), false) AS autoapprove, \
+               COALESCE((SELECT welcome_clean_old FROM greetings WHERE chat_id = $1), false) AS cleanwelcome, \
+               COALESCE((SELECT goodbye_clean_old FROM greetings WHERE chat_id = $1), false) AS cleangoodbye, \
+               COALESCE((SELECT enabled FROM captcha_settings WHERE chat_id = $1), false) AS captcha, \
+               COALESCE((SELECT cleanservice FROM cleaner_settings WHERE chat_id = $1), false) AS cleanservice, \
+               COALESCE((SELECT cleanbluetext FROM cleaner_settings WHERE chat_id = $1), false) AS cleanbluetext, \
+               COALESCE((SELECT anti_channel_pin FROM pins WHERE chat_id = $1 AND msg_id = 0), false) AS antichannelpin, \
+               COALESCE((SELECT clean_linked FROM pins WHERE chat_id = $1 AND msg_id = 0), false) AS cleanlinked, \
+               COALESCE((SELECT private FROM rules WHERE chat_id = $1), false) AS privaterules, \
+               COALESCE((SELECT enabled FROM ephemeral_settings WHERE chat_id = $1), false) AS ephemeral, \
+               COALESCE((SELECT enabled FROM night_mode_settings WHERE chat_id = $1), false) AS nightmode, \
+               COALESCE((SELECT enabled FROM digest_settings WHERE chat_id = $1), false) AS digest, \
+               COALESCE((SELECT enabled FROM probation_settings WHERE chat_id = $1), false) AS probation, \
+               COALESCE((SELECT enabled FROM ai_spam_settings WHERE chat_id = $1), false) AS aispam, \
+               COALESCE((SELECT enabled FROM spam_db_settings WHERE chat_id = $1), false) AS spamdb, \
+               COALESCE((SELECT mode <> 'off' FROM spam_filter_settings WHERE chat_id = $1), false) AS spamfilter",
+        )
+        .bind(chat_id)
+        .fetch_one(pool)
+        .await?;
+        Ok(Snapshot {
+            welcome: row.welcome,
+            goodbye: row.goodbye,
+            autoapprove: row.autoapprove,
+            cleanwelcome: row.cleanwelcome,
+            cleangoodbye: row.cleangoodbye,
+            captcha: row.captcha,
+            cleanservice: row.cleanservice,
+            cleanbluetext: row.cleanbluetext,
+            antichannelpin: row.antichannelpin,
+            cleanlinked: row.cleanlinked,
+            privaterules: row.privaterules,
+            ephemeral: row.ephemeral,
+            nightmode: row.nightmode,
+            digest: row.digest,
+            probation: row.probation,
+            aispam: row.aispam,
+            spamdb: row.spamdb,
+            spamfilter: row.spamfilter,
+        })
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct SnapshotRow {
+    welcome: bool,
+    goodbye: bool,
+    autoapprove: bool,
+    cleanwelcome: bool,
+    cleangoodbye: bool,
+    captcha: bool,
+    cleanservice: bool,
+    cleanbluetext: bool,
+    antichannelpin: bool,
+    cleanlinked: bool,
+    privaterules: bool,
+    ephemeral: bool,
+    nightmode: bool,
+    digest: bool,
+    probation: bool,
+    aispam: bool,
+    spamdb: bool,
+    spamfilter: bool,
+}
+
+/// All `/settings` switches in one value.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Snapshot {
+    pub welcome: bool,
+    pub goodbye: bool,
+    pub autoapprove: bool,
+    pub cleanwelcome: bool,
+    pub cleangoodbye: bool,
+    pub captcha: bool,
+    pub cleanservice: bool,
+    pub cleanbluetext: bool,
+    pub antichannelpin: bool,
+    pub cleanlinked: bool,
+    pub privaterules: bool,
+    pub ephemeral: bool,
+    pub nightmode: bool,
+    pub digest: bool,
+    pub probation: bool,
+    pub aispam: bool,
+    pub spamdb: bool,
+    pub spamfilter: bool,
+}
+
+/// Per-chat message / join / leave counters written by the bot's batched
+/// stats buffer and read by `/stats` and the daily digest.
+pub mod chat_stats {
+    use super::*;
+
+    pub async fn bump_daily(
+        pool: &PgPool,
+        chat_id: i64,
+        day: &str,
+        messages: i64,
+        joins: i64,
+        leaves: i64,
+    ) -> R<()> {
+        sqlx::query(
+            "INSERT INTO chat_daily_stats (chat_id, day, messages, joins, leaves) \
+             VALUES ($1, $2, $3, $4, $5) \
+             ON CONFLICT (chat_id, day) DO UPDATE SET \
+               messages = chat_daily_stats.messages + EXCLUDED.messages, \
+               joins = chat_daily_stats.joins + EXCLUDED.joins, \
+               leaves = chat_daily_stats.leaves + EXCLUDED.leaves",
+        )
+        .bind(chat_id)
+        .bind(day)
+        .bind(messages)
+        .bind(joins)
+        .bind(leaves)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn bump_hourly(
+        pool: &PgPool,
+        chat_id: i64,
+        day: &str,
+        hour: i16,
+        messages: i64,
+    ) -> R<()> {
+        sqlx::query(
+            "INSERT INTO chat_hourly_stats (chat_id, day, hour, messages) VALUES ($1, $2, $3, $4) \
+             ON CONFLICT (chat_id, day, hour) DO UPDATE SET \
+               messages = chat_hourly_stats.messages + EXCLUDED.messages",
+        )
+        .bind(chat_id)
+        .bind(day)
+        .bind(hour)
+        .bind(messages)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn bump_member(
+        pool: &PgPool,
+        chat_id: i64,
+        day: &str,
+        user_id: i64,
+        messages: i64,
+    ) -> R<()> {
+        sqlx::query(
+            "INSERT INTO chat_member_daily_stats (chat_id, day, user_id, messages) \
+             VALUES ($1, $2, $3, $4) \
+             ON CONFLICT (chat_id, day, user_id) DO UPDATE SET \
+               messages = chat_member_daily_stats.messages + EXCLUDED.messages",
+        )
+        .bind(chat_id)
+        .bind(day)
+        .bind(user_id)
+        .bind(messages)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn bump_command(
+        pool: &PgPool,
+        chat_id: i64,
+        day: &str,
+        command: &str,
+        count: i64,
+    ) -> R<()> {
+        sqlx::query(
+            "INSERT INTO chat_command_daily (chat_id, day, command, count) VALUES ($1, $2, $3, $4) \
+             ON CONFLICT (chat_id, day, command) DO UPDATE SET \
+               count = chat_command_daily.count + EXCLUDED.count",
+        )
+        .bind(chat_id)
+        .bind(day)
+        .bind(command)
+        .bind(count)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Drop every stored counter for a chat (used by `/reset` and tests).
+    pub async fn clear(pool: &PgPool, chat_id: i64) -> R<()> {
+        for sql in [
+            "DELETE FROM chat_daily_stats WHERE chat_id = $1",
+            "DELETE FROM chat_hourly_stats WHERE chat_id = $1",
+            "DELETE FROM chat_member_daily_stats WHERE chat_id = $1",
+            "DELETE FROM chat_command_daily WHERE chat_id = $1",
+        ] {
+            sqlx::query(sql).bind(chat_id).execute(pool).await?;
+        }
+        Ok(())
+    }
+
+    pub async fn top_commands(
+        pool: &PgPool,
+        chat_id: i64,
+        day: &str,
+        limit: i64,
+    ) -> R<Vec<(String, i64)>> {
+        let rows: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT command, count FROM chat_command_daily WHERE chat_id = $1 AND day = $2 \
+             ORDER BY count DESC, command LIMIT $3",
+        )
+        .bind(chat_id)
+        .bind(day)
+        .bind(limit.clamp(1, 20))
+        .fetch_all(pool)
+        .await?;
+        Ok(rows)
+    }
+}
+
+/// Night mode schedule: start/end minute of day plus the lock types applied.
+pub mod night_mode {
+    use super::*;
+
+    pub async fn get(pool: &PgPool, chat_id: i64) -> R<Option<(bool, i32, i32, String)>> {
+        let row: Option<(bool, i32, i32, String)> = sqlx::query_as(
+            "SELECT enabled, start_minute, end_minute, lock_types FROM night_mode_settings \
+             WHERE chat_id = $1",
+        )
+        .bind(chat_id)
+        .fetch_optional(pool)
+        .await?;
+        Ok(row)
+    }
+
+    pub async fn set(
+        pool: &PgPool,
+        chat_id: i64,
+        start_minute: i32,
+        end_minute: i32,
+        lock_types: &str,
+    ) -> R<()> {
+        sqlx::query(
+            "INSERT INTO night_mode_settings (chat_id, enabled, start_minute, end_minute, lock_types) \
+             VALUES ($1, true, $2, $3, $4) \
+             ON CONFLICT (chat_id) DO UPDATE SET enabled = true, \
+               start_minute = EXCLUDED.start_minute, end_minute = EXCLUDED.end_minute, \
+               lock_types = EXCLUDED.lock_types",
+        )
+        .bind(chat_id)
+        .bind(start_minute)
+        .bind(end_minute)
+        .bind(lock_types)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn set_enabled(pool: &PgPool, chat_id: i64, on: bool) -> R<()> {
+        sqlx::query(
+            "INSERT INTO night_mode_settings (chat_id, enabled) VALUES ($1, $2) \
+             ON CONFLICT (chat_id) DO UPDATE SET enabled = EXCLUDED.enabled",
+        )
+        .bind(chat_id)
+        .bind(on)
+        .execute(pool)
+        .await?;
+        Ok(())
     }
 }

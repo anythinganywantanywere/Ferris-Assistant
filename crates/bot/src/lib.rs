@@ -22,6 +22,7 @@ pub mod help_catalog;
 pub mod help_id;
 pub mod i18n;
 pub mod state;
+pub mod stats;
 pub mod util;
 
 pub use state::BotState;
@@ -350,6 +351,7 @@ pub fn schema() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>> {
                     return false;
                 }
                 inc_command(&name);
+                crate::stats::command(msg.chat.id.0, &name);
                 if msg.chat.id.0 < 0 {
                     let uid = msg.from.as_ref().map(|u| u.id.0 as i64).unwrap_or(0);
                     if let Ok(Some(ch)) =
@@ -669,6 +671,7 @@ pub fn schema() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync>> {
 pub fn cleanup_caches() {
     crate::antispam::cleanup_maps();
     crate::cmd_protect::cleanup_maps();
+    crate::stats::cleanup();
     if let Ok(mut m) = cmd_last_seen().lock() {
         m.retain(|_, t| t.elapsed() < std::time::Duration::from_secs(60));
     }

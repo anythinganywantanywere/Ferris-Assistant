@@ -373,3 +373,409 @@ async fn automod_blocks_links_from_new_members() {
     assert!(text.contains("Links from new members"), "{text}");
     reset(&state, chat_id).await;
 }
+
+// ---------------------------------------------------------------------------
+// Audit-fix coverage: captcha image mode, night mode, stats flush, backup
+// round-trip, auto-mod exemptions, alert throttling, join-request f-bans,
+// batched joins and the "ban sender" review button.
+// ---------------------------------------------------------------------------
+
+fn me_json() -> Value {
+    json!({
+        "id": 9124731986u64,
+        "is_bot": true,
+        "first_name": "MockBot",
+        "username": "mock_bot",
+        "can_join_groups": true,
+        "can_read_all_group_messages": false,
+        "supports_inline_queries": false,
+        "has_main_web_app": false
+    })
+}
+
+#[tokio::test]
+async fn captcha_image_mode_and_long_timeout_are_accepted() {
+    let chat_id = BASE_CHAT_ID - 10;
+    let Some((_bot, state, _calls)) = setup(chat_id).await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    repo::captcha_cfg::set_mode(&state.pool, chat_id, "image")
+        .await
+        .expect("image mode must pass the check constraint");
+    assert_eq!(
+        repo::captcha_cfg::get_mode(&state.pool, chat_id)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("image")
+    );
+    repo::captcha_cfg::set_timeout(&state.pool, chat_id, 120)
+        .await
+        .expect("timeout up to 600 must be accepted");
+    assert_eq!(
+        repo::captcha_cfg::get_timeout(&state.pool, chat_id)
+            .await
+            .unwrap(),
+        Some(120)
+    );
+}
+
+#[tokio::test]
+async fn nightmode_and_settings_snapshot_roundtrip() {
+    let chat_id = BASE_CHAT_ID - 11;
+    let Some((_bot, state, _calls)) = setup(chat_id).await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    repo::night_mode::set(&state.pool, chat_id, 22 * 60, 6 * 60, "links,stickers")
+        .await
+        .unwrap();
+    let (on, start, end, locks) = repo::night_mode::get(&state.pool, chat_id)
+        .await
+        .unwrap()
+        .expect("night mode row");
+    assert!(on);
+    assert_eq!((start, end, locks.as_str()), (1320, 360, "links,stickers"));
+
+    repo::greetings::reset_welcome(&state.pool, chat_id)
+        .await
+        .unwrap();
+    repo::greetings::reset_goodbye(&state.pool, chat_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        repo::settings_toggle::toggle(&state.pool, chat_id, "welcome")
+            .await
+            .unwrap(),
+        Some(true)
+    );
+    let snap = repo::settings_toggle::snapshot(&state.pool, chat_id)
+        .await
+        .unwrap();
+    assert!(snap.welcome);
+    assert!(snap.nightmode);
+    assert!(!snap.goodbye);
+}
+
+#[tokio::test]
+async fn stats_flush_persists_message_join_and_command_counts() {
+    let chat_id = BASE_CHAT_ID - 12;
+    let Some((_bot, state, _calls)) = setup(chat_id).await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    repo::chat_stats::clear(&state.pool, chat_id).await.unwrap();
+    ferris_bot::stats::message(chat_id, MEMBER_ID);
+    repo::chat_stats::clear(&state.pool, chat_id).await.unwrap();
+    ferris_bot::stats::message(chat_id, MEMBER_ID);
+    ferris_bot::stats::join(chat_id);
+    ferris_bot::stats::leave(chat_id);
+    ferris_bot::stats::command(chat_id, "ping");
+    ferris_bot::stats::flush(&state.pool).await;
+
+    let (messages, joins, leaves) = repo::ferris::chat_stats_today(&state.pool, chat_id)
+        .await
+        .unwrap();
+    assert_eq!((messages, joins, leaves), (2, 1, 1));
+    let top = repo::chat_stats::top_commands(&state.pool, chat_id, &ferris_bot::stats::today(), 5)
+        .await
+        .unwrap();
+    assert!(
+        top.iter().any(|(cmd, n)| cmd == "ping" && *n == 1),
+        "{top:?}"
+    );
+}
+
+#[tokio::test]
+async fn backup_roundtrip_restores_v2_settings() {
+    let src = BASE_CHAT_ID - 13;
+    let dst = BASE_CHAT_ID - 14;
+    let Some((_bot, state, _calls)) = setup(src).await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    repo::chats::upsert(&state.pool, dst, Some("Copy"))
+        .await
+        .unwrap();
+    repo::greetings::set_welcome(&state.pool, src, "hello {name}")
+        .await
+        .unwrap();
+    repo::automod::set(&state.pool, src, "enabled", true)
+        .await
+        .unwrap();
+    repo::automod::allow_add(&state.pool, src, "example.com")
+        .await
+        .unwrap();
+    repo::captcha_cfg::set_mode(&state.pool, src, "image")
+        .await
+        .unwrap();
+    repo::antispam_cfg::set_filter(&state.pool, src, "on", 0.7)
+        .await
+        .unwrap();
+    repo::night_mode::set(&state.pool, src, 60, 420, "links")
+        .await
+        .unwrap();
+    repo::ferris_extra2::digest_set(&state.pool, src, Some(true), Some("log"))
+        .await
+        .unwrap();
+    repo::ferris_extra2::probation_set(&state.pool, src, true, 7200)
+        .await
+        .unwrap();
+    repo::ferris_extra2::timezone_set(&state.pool, src, "Asia/Jakarta")
+        .await
+        .unwrap();
+
+    let backup = ferris_bot::cmd_ferris::build_backup(&state, src)
+        .await
+        .unwrap();
+    assert_eq!(backup.get("version").and_then(|v| v.as_i64()), Some(2));
+    let n = ferris_bot::cmd_ferris::apply_backup(&state, dst, &backup)
+        .await
+        .unwrap();
+    assert!(n >= 8, "restored {n} items");
+
+    let g = repo::greetings::get(&state.pool, dst)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(g.welcome_text.as_deref(), Some("hello {name}"));
+    let am = repo::automod::get(&state.pool, dst).await.unwrap().unwrap();
+    assert!(am.enabled);
+    assert_eq!(am.domain_allowlist, vec!["example.com".to_string()]);
+    assert_eq!(
+        repo::captcha_cfg::get_mode(&state.pool, dst)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("image")
+    );
+    let (mode, threshold, ..) = repo::antispam_cfg::cfg(&state.pool, dst).await.unwrap();
+    assert_eq!(mode, "on");
+    assert!((threshold - 0.7).abs() < f64::EPSILON);
+    let night = repo::night_mode::get(&state.pool, dst)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((night.1, night.2), (60, 420));
+    assert_eq!(
+        repo::ferris_extra2::digest_get(&state.pool, dst)
+            .await
+            .unwrap(),
+        (true, "log".to_string())
+    );
+    assert_eq!(
+        repo::ferris_extra2::probation_get(&state.pool, dst)
+            .await
+            .unwrap(),
+        (true, 7200)
+    );
+    assert_eq!(
+        repo::ferris_extra2::timezone_get(&state.pool, dst)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("Asia/Jakarta")
+    );
+}
+
+#[tokio::test]
+async fn automod_exempt_user_is_not_filtered() {
+    let chat_id = BASE_CHAT_ID - 15;
+    let Some((bot, state, calls)) = setup(chat_id).await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    repo::automod::set(&state.pool, chat_id, "enabled", true)
+        .await
+        .unwrap();
+    repo::automod::set(&state.pool, chat_id, "block_links", true)
+        .await
+        .unwrap();
+    repo::automod::join_record(&state.pool, chat_id, MEMBER_ID)
+        .await
+        .unwrap();
+    repo::automod::exempt_add(&state.pool, chat_id, MEMBER_ID, ADMIN_ID)
+        .await
+        .unwrap();
+
+    let update: Message =
+        serde_json::from_value(message_json(chat_id, 20, "https://evil.example/x")).unwrap();
+    cmd_protect::on_text(bot.clone(), update, state.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        calls_named(&calls, "deletemessage").len(),
+        0,
+        "exempt user must not be filtered"
+    );
+
+    repo::automod::exempt_remove(&state.pool, chat_id, MEMBER_ID)
+        .await
+        .unwrap();
+    let update: Message =
+        serde_json::from_value(message_json(chat_id, 21, "https://evil.example/y")).unwrap();
+    cmd_protect::on_text(bot, update, state.clone())
+        .await
+        .unwrap();
+    assert_eq!(calls_named(&calls, "deletemessage").len(), 1);
+}
+
+#[tokio::test]
+async fn spam_alerts_are_throttled_per_chat() {
+    let chat_id = BASE_CHAT_ID - 16;
+    let Some((bot, state, calls)) = setup(chat_id).await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    repo::antispam_cfg::set_filter(&state.pool, chat_id, "on", 0.5)
+        .await
+        .unwrap();
+    let spam_text = "buy cheap rayban sunglasses at my store now";
+    let norm = ferris_bot::antispam::normalize(spam_text);
+    repo::antispam_cfg::sample_add(
+        &state.pool,
+        chat_id,
+        "spam",
+        spam_text,
+        &norm,
+        &ferris_bot::antispam::fnv1a_hex(&norm),
+        MEMBER_ID,
+        0,
+    )
+    .await
+    .unwrap();
+
+    for id in [30, 31] {
+        let update: Message = serde_json::from_value(message_json(chat_id, id, spam_text)).unwrap();
+        cmd_protect::on_text(bot.clone(), update, state.clone())
+            .await
+            .unwrap();
+    }
+    assert_eq!(calls_named(&calls, "deletemessage").len(), 2);
+    assert_eq!(
+        calls_named(&calls, "sendmessage").len(),
+        1,
+        "only one alert per throttle window"
+    );
+}
+
+#[tokio::test]
+async fn join_request_from_federation_banned_user_is_declined() {
+    let chat_id = BASE_CHAT_ID - 17;
+    let Some((bot, state, calls)) = setup(chat_id).await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let fed = format!("f{}", stamp % 1_000_000_000);
+    let owner = ADMIN_ID + 17 + (stamp % 1000) as i64;
+    repo::users::upsert(&state.pool, owner, Some("fedowner"), Some("Fed Owner"))
+        .await
+        .unwrap();
+    repo::federations::create(&state.pool, &fed, owner, "Test Fed")
+        .await
+        .unwrap();
+    repo::federations::join_chat(&state.pool, &fed, chat_id)
+        .await
+        .unwrap();
+    repo::federations::ban(&state.pool, &fed, MEMBER_ID, Some("spam"), owner)
+        .await
+        .unwrap();
+
+    let req: teloxide::types::ChatJoinRequest = serde_json::from_value(json!({
+        "chat": chat_json(chat_id),
+        "from": user_json(MEMBER_ID, "Member"),
+        "user_chat_id": MEMBER_ID,
+        "date": 1_700_000_000,
+        "bio": null,
+        "invite_link": null
+    }))
+    .unwrap();
+    cmd_protect::on_join_request(bot, req, state.clone())
+        .await
+        .unwrap();
+    assert_eq!(calls_named(&calls, "declinechatjoinrequest").len(), 1);
+    assert_eq!(calls_named(&calls, "approvechatjoinrequest").len(), 0);
+}
+
+#[tokio::test]
+async fn batched_join_tracks_every_member() {
+    let chat_id = BASE_CHAT_ID - 18;
+    let Some((bot, state, _calls)) = setup(chat_id).await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    let second = MEMBER_ID + 1;
+    let update: Message = serde_json::from_value(json!({
+        "message_id": 40,
+        "date": 1_700_000_000,
+        "chat": chat_json(chat_id),
+        "from": user_json(MEMBER_ID, "Member"),
+        "new_chat_members": [user_json(MEMBER_ID, "Member"), user_json(second, "Second")]
+    }))
+    .unwrap();
+    let me: teloxide::types::Me = serde_json::from_value(me_json()).unwrap();
+    cmd_protect::on_join_captcha(bot, update, state.clone(), me)
+        .await
+        .unwrap();
+    assert!(
+        repo::automod::is_new_member(&state.pool, chat_id, MEMBER_ID, 7)
+            .await
+            .unwrap()
+    );
+    assert!(
+        repo::automod::is_new_member(&state.pool, chat_id, second, 7)
+            .await
+            .unwrap(),
+        "second member in the same service message must be tracked too"
+    );
+}
+
+#[tokio::test]
+async fn ham_ban_button_bans_the_sender() {
+    let chat_id = BASE_CHAT_ID - 19;
+    let Some((bot, state, calls)) = setup(chat_id).await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    let norm = ferris_bot::antispam::normalize("spam text");
+    let alert_id = repo::spam_alerts::add(
+        &state.pool,
+        chat_id,
+        chat_id,
+        0,
+        "spam text",
+        &norm,
+        MEMBER_ID,
+        "test",
+    )
+    .await
+    .unwrap();
+    let q: CallbackQuery = serde_json::from_value(json!({
+        "id": "cb2",
+        "from": user_json(ADMIN_ID, "Admin"),
+        "chat_instance": "ci",
+        "message": message_json(chat_id, 900, "alert"),
+        "data": format!("ham:ban:{alert_id}")
+    }))
+    .unwrap();
+    cmd_protect::on_ham_callback(bot, q, state.clone())
+        .await
+        .unwrap();
+    let bans = calls_named(&calls, "banchatmember");
+    assert_eq!(bans.len(), 1);
+    assert_eq!(
+        bans[0].get("user_id").and_then(|v| v.as_i64()),
+        Some(MEMBER_ID)
+    );
+    assert!(
+        repo::spam_alerts::get(&state.pool, alert_id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}

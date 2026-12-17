@@ -112,7 +112,7 @@ pub static ID_DESC: &[(&str, &str)] = &[
     ("goodbye", "Pratinjau pesan perpisahan yang sekarang."),
     (
         "welcomebtn",
-        "Menambah, melihat, atau menghapus tombol inline di bawah pesan welcome.",
+        "Mengatur tombol inline di bawah pesan welcome atau goodbye: tambah, hapus, atau bersihkan.",
     ),
     (
         "lock",
@@ -134,7 +134,7 @@ pub static ID_DESC: &[(&str, &str)] = &[
     ("flood", "Menampilkan pengaturan antiflood saat ini."),
     (
         "captcha",
-        "Menyalakan atau mematikan captcha untuk member baru.",
+        "Menyalakan atau mematikan captcha untuk member baru; `joinreq` mewajibkan persetujuan manual untuk join request.",
     ),
     (
         "captchamode",
@@ -154,7 +154,7 @@ pub static ID_DESC: &[(&str, &str)] = &[
     ),
     (
         "automod",
-        "Memblokir link dan forward dari member baru, lengkap dengan allowlist domain.",
+        "Memblokir link dan forward dari member baru, lengkap dengan allowlist domain dan daftar pengecualian.",
     ),
     ("pin", "Pin pesan yang kamu balas."),
     ("unpin", "Melepas pin pesan yang kamu balas."),
@@ -418,9 +418,18 @@ pub static ID_DESC: &[(&str, &str)] = &[
         "Mengatur channel tempat aksi federasi dicatat.",
     ),
     ("unsetfedlog", "Menghapus channel log federasi."),
-    ("digest", "Mengatur digest harian chat."),
-    ("nightmode", "Mengunci chat selama jam tertentu."),
-    ("probation", "Menaruh member baru dalam masa percobaan."),
+    (
+        "digest",
+        "Mengatur ringkasan harian chat dan tujuannya (grup atau channel log).",
+    ),
+    (
+        "nightmode",
+        "Mengunci chat selama jam tertentu; atur jam dan jenis lock-nya.",
+    ),
+    (
+        "probation",
+        "Menaruh member baru dalam masa percobaan, dengan durasi yang bisa diatur.",
+    ),
     (
         "spamdb",
         "Mengatur pemeriksaan database spam untuk member baru.",

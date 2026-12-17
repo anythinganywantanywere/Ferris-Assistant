@@ -6,6 +6,7 @@ use chrono::{Timelike, Utc};
 use ferris_db::PgPool;
 use ferris_db::repo;
 use teloxide::prelude::*;
+use teloxide::types::ParseMode;
 
 pub fn spawn(bot: Bot, pool: PgPool) {
     tokio::spawn(async move {
@@ -20,6 +21,8 @@ pub fn spawn(bot: Bot, pool: PgPool) {
                     .unwrap_or(false);
                 if got {
                     let _ = repo::spam_alerts::purge(&pool, 7).await;
+                    let _ = repo::automod::purge_join_log(&pool, 180).await;
+                    ferris_bot::stats::flush(&pool).await;
                     night_mode(&pool).await;
                     digest(&bot, &pool).await;
                     recurring(&bot, &pool).await;
@@ -70,10 +73,59 @@ async fn digest(bot: &Bot, pool: &PgPool) {
         return;
     };
     for (chat_id, dest) in due {
-        let target: i64 = dest.trim().parse().unwrap_or(chat_id);
-        let text =
-            format!("Daily digest — chat {chat_id}: bot is up, moderation settings are in place.");
-        if bot.send_message(ChatId(target), text).await.is_ok() {
+        let target: i64 = match dest.as_str() {
+            "log" => repo::logchannels::get(pool, chat_id)
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or(chat_id),
+            _ => chat_id,
+        };
+        let day = Utc::now().format("%Y-%m-%d").to_string();
+        let (messages, joins, leaves) = repo::ferris::chat_stats_today(pool, chat_id)
+            .await
+            .unwrap_or((0, 0, 0));
+        let total = repo::ferris::chat_messages_total(pool, chat_id)
+            .await
+            .unwrap_or(0);
+        let top = repo::chat_stats::top_commands(pool, chat_id, &day, 3)
+            .await
+            .unwrap_or_default();
+        let lang = repo::chats::get(pool, chat_id)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|c| c.language)
+            .unwrap_or_else(|| "en".to_string());
+        let top_txt = if top.is_empty() {
+            ferris_bot::i18n::t(&lang, "digest_no_commands")
+        } else {
+            top.iter()
+                .map(|(cmd, n)| format!("/{cmd} ×{n}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let text = format!(
+            "{}\n{}",
+            ferris_bot::i18n::t(&lang, "digest_header"),
+            ferris_bot::i18n::tf(
+                &lang,
+                "digest_body",
+                &[
+                    &messages.to_string(),
+                    &joins.to_string(),
+                    &leaves.to_string(),
+                    &total.to_string(),
+                    &top_txt,
+                ],
+            )
+        );
+        if bot
+            .send_message(ChatId(target), text)
+            .parse_mode(ParseMode::Html)
+            .await
+            .is_ok()
+        {
             let _ = repo::tasks_cfg::digest_mark(pool, chat_id).await;
         }
     }

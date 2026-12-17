@@ -263,6 +263,36 @@ pub fn parse_duration(input: &str) -> Option<i64> {
     Some(n * mult)
 }
 
+/// Cached federation-ban lookup for a chat member (5 minutes).
+///
+/// Checking on every message keeps the rule effective after someone is
+/// federated-banned mid-session; the cache keeps it at one Redis round trip.
+pub async fn fed_ban(state: &BotState, chat_id: i64, user_id: i64) -> Option<(String, String)> {
+    let key = format!("ferris:fedban:{chat_id}:{user_id}");
+    let pool = state.pool.clone();
+    state
+        .cache
+        .get_or_load::<Option<(String, String)>, _, _>(
+            &key,
+            Duration::from_secs(300),
+            move || async move {
+                Ok(repo::fed_join::ban_for_user(&pool, chat_id, user_id)
+                    .await
+                    .ok()
+                    .flatten())
+            },
+        )
+        .await
+        .ok()
+        .flatten()
+}
+
+/// Drop the cached federation-ban answer for one member.
+pub async fn invalidate_fed_ban(state: &BotState, chat_id: i64, user_id: i64) {
+    let key = format!("ferris:fedban:{chat_id}:{user_id}");
+    let _ = state.cache.invalidate(&key).await;
+}
+
 #[cfg(test)]
 mod tests {
     use super::parse_duration;

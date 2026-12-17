@@ -49,6 +49,7 @@ Ferris Assistant is a Telegram group management bot written in Rust — fast, mo
 - **Extras** — AFK, keyword reactions, connections (PM ↔ chat), user bio/info, approvals, antispam toggles, digest/nightmode/probation settings, timezone, chat photo
 - **Localization** — English and Indonesian (`/lang en|id`) via Fluent (`.ftl`) bundles, split per module and embedded at compile time; 120s language cache
 - **Two run modes** — long polling for quick local runs, webhook + axum server for production
+- **Stats & digest** — per-chat message/join/leave counters and command counts, surfaced by `/stats` and the daily `/digest`
 - **Ops-ready** — `/health`, `/ready`, Prometheus `/metrics`, graceful shutdown (SIGTERM)
 - **PostgreSQL migrations** bundled and applied automatically on start (`AUTO_MIGRATE=true`)
 - **Redis caching** with single-flight admin cache invalidation (`/admincache`)

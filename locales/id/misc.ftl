@@ -89,3 +89,36 @@ logcat_unknown = Kategori log tidak dikenal. Pilihan: settings, admin, user, aut
 forgetspam_usage = Pemakaian: /forgetspam [id] — tanpa id semua sampel dihapus.
 forgetspam_one_ok = Sampel #{$a0} dihapus.
 forgetspam_one_none = Tidak ada sampel #{$a0} di chat ini.
+spam_btn_ban = Ban pengirim
+spam_alert_banned = Pengirim di-ban.
+spamsamples_header = Sampel spam (terbaru dulu):
+spamsamples_footer = Hapus satu dengan /forgetspam <id>.
+settings_toggles = Tombol pengaturan:
+nightmode_status = nightmode: {$a0} — {$a1} → {$a2}, lock: {$a3}
+nightmode_usage = Pemakaian: /nightmode [on|off] atau /nightmode <HH:MM> <HH:MM> [lock]
+nightmode_set = Night mode {$a0} → {$a1}, mengunci: {$a2}
+probation_status = probation: {$a0} — durasi {$a1} detik
+probation_usage = Pemakaian: /probation [on|off] atau /probation <durasi seperti 12h>
+probation_set = Masa percobaan aktif selama {$a0} detik.
+digest_status = digest: {$a0} — tujuan: {$a1}
+digest_usage = Pemakaian: /digest [on|off|here|log]
+digest_dest = Tujuan digest diatur ke {$a0}.
+digest_header = <b>Ringkasan harian</b>
+digest_body = pesan hari ini: {$a0}
+    join/keluar hari ini: {$a1}/{$a2}
+    total pesan: {$a3}
+    perintah teratas: {$a4}
+digest_no_commands = belum ada perintah
+automod_status = automod: {$a0}
+    blokir link: {$a1}
+    blokir forward: {$a2}
+    hanya member baru: {$a3} ({$a4} hari)
+    domain diizinkan: {$a5}
+automod_exempt_add = {$a0} sekarang dikecualikan dari auto-mod.
+automod_exempt_remove = {$a0} tidak lagi dikecualikan dari auto-mod.
+automod_exempt_none = {$a0} tidak ada di daftar pengecualian.
+automod_exempt_empty = Daftar pengecualian masih kosong.
+welcomebtn_header = Tombol {$a0}:
+welcomebtn_remove_none = Tidak ada tombol #{$a0}.
+welcomebtn_removed = Tombol #{$a0} dihapus.
+export_ok = Backup dilampirkan (pengaturan, greeting, auto-mod, captcha, spam, log).

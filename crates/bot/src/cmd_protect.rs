@@ -41,6 +41,11 @@ static PENDING_CAPTCHA: LazyLock<Mutex<HashMap<(i64, i64), ()>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static SED_RE: LazyLock<Option<regex::Regex>> =
     LazyLock::new(|| regex::Regex::new(r"^s/(.*?)/(.*?)/([a-z]*)$").ok());
+/// Last time a spam alert was posted per chat (throttles alert floods).
+static ALERT_LAST: LazyLock<Mutex<HashMap<i64, Instant>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Minimum gap between spam alerts in one chat.
+const ALERT_GAP: Duration = Duration::from_secs(30);
 
 pub async fn lock(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerResult {
     if !util::admin_guard(&bot, &state, &msg, &me, false).await {
@@ -193,6 +198,20 @@ pub async fn captcha(bot: Bot, msg: Message, state: BotState, me: Me) -> Handler
             repo::captcha::set_enabled(&state.pool, msg.chat.id.0, false).await?;
             util::send_t(&bot, &state, &msg, "captcha_off", &[]).await?;
         }
+        "joinreq" => {
+            let cur = repo::captcha_cfg::get_join_requests(&state.pool, msg.chat.id.0)
+                .await
+                .unwrap_or(false);
+            repo::captcha_cfg::set_join_requests(&state.pool, msg.chat.id.0, !cur).await?;
+            util::send_t(
+                &bot,
+                &state,
+                &msg,
+                "toggle_ok",
+                &["join_requests", if cur { "off" } else { "on" }],
+            )
+            .await?;
+        }
         _ => util::send_t(&bot, &state, &msg, "captcha_usage", &[]).await?,
     }
     Ok(())
@@ -259,6 +278,7 @@ pub async fn on_text(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
     if msg.from.as_ref().is_some_and(|u| u.is_bot) {
         return Ok(());
     }
+    crate::stats::message(chat_id, user_id);
     // typed captcha answer (math / text modes)
     let pending = PENDING_ANSWER
         .lock()
@@ -453,6 +473,30 @@ pub async fn on_text(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
             .await;
             return Ok(());
         }
+        // federation ban enforcement (cached, so it also catches bans applied
+        // after the member joined)
+        if let Some((_fed, reason)) = util::fed_ban(&state, chat_id, user_id).await {
+            crate::GBAN_ENFORCEMENTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let _ = bot.delete_message(msg.chat.id, msg.id).await;
+            let _ = bot
+                .ban_chat_member(ChatId(chat_id), UserId(user_id as u64))
+                .send()
+                .await;
+            let name = msg
+                .from
+                .as_ref()
+                .map(|u| u.first_name.clone())
+                .unwrap_or_default();
+            let _ = util::send_t(
+                &bot,
+                &state,
+                &msg,
+                "fedban_join",
+                &[&util::esc(&name), &util::esc(&reason)],
+            )
+            .await;
+            return Ok(());
+        }
         // "brb" shortcut marks the sender as AFK
         if body.to_lowercase().split_whitespace().any(|w| w == "brb") {
             let _ = repo::ferris::afk_set(&state.pool, user_id, chat_id, "brb").await;
@@ -471,58 +515,84 @@ pub async fn on_text(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
             );
             if !verdict.dry_run {
                 let _ = bot.delete_message(msg.chat.id, msg.id).await;
-                // Keep the text for review and post an alert with a
-                // "Not spam" button so admins can correct the filter.
-                let lang = util::lang_for(&state, &msg).await;
-                let norm = crate::antispam::normalize(body);
-                let preview: String = body.chars().take(300).collect();
-                let name = util::esc(
-                    msg.from
-                        .as_ref()
-                        .map(|u| u.first_name.clone())
-                        .unwrap_or_default()
-                        .as_str(),
-                );
-                let alert_text = format!(
-                    "{}\n{}",
-                    crate::i18n::tf(&lang, "spam_alert_title", &[verdict.reason]),
-                    crate::i18n::tf(
-                        &lang,
-                        "spam_alert_body",
-                        &[&user_id.to_string(), &name, &util::esc(&preview)]
-                    )
-                );
-                if let Ok(alert_id) = repo::spam_alerts::add(
-                    &state.pool,
-                    chat_id,
-                    chat_id,
-                    0,
-                    body,
-                    &norm,
-                    user_id,
-                    verdict.reason,
-                )
-                .await
-                {
-                    let kb = InlineKeyboardMarkup::new(vec![vec![
-                        InlineKeyboardButton::callback(
-                            crate::i18n::t(&lang, "spam_btn_ham"),
-                            format!("ham:{alert_id}"),
-                        ),
-                        InlineKeyboardButton::callback(
-                            crate::i18n::t(&lang, "spam_btn_dismiss"),
-                            format!("ham:no:{alert_id}"),
-                        ),
-                    ]]);
-                    if let Ok(sent) = bot
-                        .send_message(msg.chat.id, alert_text)
-                        .parse_mode(teloxide::types::ParseMode::Html)
-                        .reply_markup(kb)
+                // Keep the text for review and post an alert with "Not spam"
+                // and "Ban" buttons so admins can correct the filter. Alerts
+                // are throttled per chat so a raid cannot flood the group.
+                let should_alert = {
+                    let now = Instant::now();
+                    let mut map = ALERT_LAST.lock().unwrap_or_else(|e| e.into_inner());
+                    match map.get(&chat_id) {
+                        Some(t) if now.duration_since(*t) < ALERT_GAP => false,
+                        _ => {
+                            map.insert(chat_id, now);
+                            true
+                        }
+                    }
+                };
+                if should_alert {
+                    let lang = util::lang_for(&state, &msg).await;
+                    let norm = crate::antispam::normalize(body);
+                    let preview: String = body.chars().take(300).collect();
+                    let name = util::esc(
+                        msg.from
+                            .as_ref()
+                            .map(|u| u.first_name.clone())
+                            .unwrap_or_default()
+                            .as_str(),
+                    );
+                    let alert_text = format!(
+                        "{}\n{}",
+                        crate::i18n::tf(&lang, "spam_alert_title", &[verdict.reason]),
+                        crate::i18n::tf(
+                            &lang,
+                            "spam_alert_body",
+                            &[&user_id.to_string(), &name, &util::esc(&preview)]
+                        )
+                    );
+                    let target = repo::logchannels::get(&state.pool, chat_id)
                         .await
+                        .ok()
+                        .flatten()
+                        .unwrap_or(chat_id);
+                    if let Ok(alert_id) = repo::spam_alerts::add(
+                        &state.pool,
+                        chat_id,
+                        target,
+                        0,
+                        body,
+                        &norm,
+                        user_id,
+                        verdict.reason,
+                    )
+                    .await
                     {
-                        let _ =
-                            repo::spam_alerts::set_msg_id(&state.pool, alert_id, sent.id.0 as i64)
-                                .await;
+                        let kb = InlineKeyboardMarkup::new(vec![vec![
+                            InlineKeyboardButton::callback(
+                                crate::i18n::t(&lang, "spam_btn_ham"),
+                                format!("ham:{alert_id}"),
+                            ),
+                            InlineKeyboardButton::callback(
+                                crate::i18n::t(&lang, "spam_btn_ban"),
+                                format!("ham:ban:{alert_id}"),
+                            ),
+                            InlineKeyboardButton::callback(
+                                crate::i18n::t(&lang, "spam_btn_dismiss"),
+                                format!("ham:no:{alert_id}"),
+                            ),
+                        ]]);
+                        if let Ok(sent) = bot
+                            .send_message(ChatId(target), alert_text)
+                            .parse_mode(teloxide::types::ParseMode::Html)
+                            .reply_markup(kb)
+                            .await
+                        {
+                            let _ = repo::spam_alerts::set_msg_id(
+                                &state.pool,
+                                alert_id,
+                                sent.id.0 as i64,
+                            )
+                            .await;
+                        }
                     }
                 }
                 match verdict.action {
@@ -552,8 +622,16 @@ pub async fn on_text(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
         if let Ok(Some(cfg)) = repo::automod::get(&state.pool, chat_id).await
             && cfg.enabled
         {
-            let applies = !cfg.new_members_only
-                || repo::automod::is_new_member(&state.pool, chat_id, user_id, cfg.new_member_days)
+            let applies = (!cfg.new_members_only
+                || repo::automod::is_new_member(
+                    &state.pool,
+                    chat_id,
+                    user_id,
+                    cfg.new_member_days,
+                )
+                .await
+                .unwrap_or(false))
+                && !repo::automod::is_exempt(&state.pool, chat_id, user_id)
                     .await
                     .unwrap_or(false);
             if applies {
@@ -756,88 +834,74 @@ fn raid_hit(chat_id: i64, rt: Option<i32>, at: Option<i32>, auto: Option<i32>) -
     (active, false)
 }
 
-/// Watcher: new member + captcha enabled → restrict and ask for button press.
-pub async fn on_join_captcha(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerResult {
-    util::touch(&state, &msg).await;
-    let chat_id = msg.chat.id.0;
-    if let Ok((true, _)) = repo::ferris::cleaner_get(&state.pool, chat_id).await {
-        let _ = bot.delete_message(msg.chat.id, msg.id).await;
-        return Ok(());
-    }
-    // anti-raid and probation checks for the new member
-    if let Some(m) = msg.new_chat_members().and_then(|v| v.first())
-        && !m.is_bot
+/// Per-member join checks: anti-raid, probation, join tracking, federation ban.
+/// Returns false when the member was removed and must not get a captcha.
+async fn join_checks(
+    bot: &Bot,
+    state: &BotState,
+    msg: &Message,
+    chat_id: i64,
+    member: &teloxide::types::User,
+) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
+    let target = UserId(member.id.0);
+    if let Ok(Some((rt, at, auto))) = repo::ferris_extra2::antiraid_get(&state.pool, chat_id).await
     {
-        let target = UserId(m.id.0);
-        if let Ok(Some((rt, at, auto))) =
-            repo::ferris_extra2::antiraid_get(&state.pool, chat_id).await
-        {
-            let (kick, triggered) = raid_hit(chat_id, rt, at, auto);
-            if triggered {
-                let _ = bot
-                    .send_message(
-                        msg.chat.id,
-                        "🚨 Raid detected — new joins are being removed for a while.",
-                    )
-                    .await;
-            }
-            if kick {
-                let _ = bot.ban_chat_member(ChatId(chat_id), target).send().await;
-                return Ok(());
-            }
-        }
-        if let Ok(Some(secs)) = repo::features_extra::probation_duration(&state.pool, chat_id).await
-        {
+        let (kick, triggered) = raid_hit(chat_id, rt, at, auto);
+        if triggered {
             let _ = bot
-                .restrict_chat_member(ChatId(chat_id), target, ChatPermissions::empty())
+                .send_message(
+                    ChatId(chat_id),
+                    "🚨 Raid detected — new joins are being removed for a while.",
+                )
+                .await;
+        }
+        if kick {
+            let _ = bot.ban_chat_member(ChatId(chat_id), target).send().await;
+            return Ok(false);
+        }
+    }
+    if let Ok(Some(secs)) = repo::features_extra::probation_duration(&state.pool, chat_id).await {
+        let _ = bot
+            .restrict_chat_member(ChatId(chat_id), target, ChatPermissions::empty())
+            .send()
+            .await;
+        let bot2 = bot.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(secs as u64)).await;
+            let _ = bot2
+                .restrict_chat_member(ChatId(chat_id), target, ChatPermissions::all())
                 .send()
                 .await;
-            let bot2 = bot.clone();
-            tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_secs(secs as u64)).await;
-                let _ = bot2
-                    .restrict_chat_member(ChatId(chat_id), target, ChatPermissions::all())
-                    .send()
-                    .await;
-            });
-        }
-        // Track the join for auto-mod's "new members only" window.
-        let _ = repo::automod::join_record(&state.pool, chat_id, m.id.0 as i64).await;
-        // Federation ban enforcement on join.
-        if let Ok(Some((_fed_id, reason))) =
-            repo::fed_join::ban_for_user(&state.pool, chat_id, m.id.0 as i64).await
-        {
-            crate::GBAN_ENFORCEMENTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let _ = bot.ban_chat_member(ChatId(chat_id), target).send().await;
-            let text = crate::i18n::tf(
-                &util::lang_for(&state, &msg).await,
-                "fedban_join",
-                &[&util::esc(&m.first_name), &util::esc(&reason)],
-            );
-            let _ = bot.send_message(msg.chat.id, text).await;
-            return Ok(());
-        }
+        });
     }
-    if let Ok(Some(g)) = repo::greetings::get(&state.pool, chat_id).await
-        && g.welcome_enabled.unwrap_or(false)
+    // Track the join for auto-mod's "new members only" window.
+    let _ = repo::automod::join_record(&state.pool, chat_id, member.id.0 as i64).await;
+    // Federation ban enforcement on join (own federation + subscriptions).
+    if let Ok(Some((_fed_id, reason))) =
+        repo::fed_join::ban_for_user(&state.pool, chat_id, member.id.0 as i64).await
     {
-        crate::cmd_content::deliver_welcome(&bot, &state, &msg, &g).await?;
+        crate::GBAN_ENFORCEMENTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let _ = bot.ban_chat_member(ChatId(chat_id), target).send().await;
+        let text = crate::i18n::tf(
+            &util::lang_for(state, msg).await,
+            "fedban_join",
+            &[&util::esc(&member.first_name), &util::esc(&reason)],
+        );
+        let _ = bot.send_message(ChatId(chat_id), text).await;
+        return Ok(false);
     }
-    if !repo::captcha::enabled(&state.pool, chat_id)
-        .await
-        .unwrap_or(false)
-    {
-        return Ok(());
-    }
-    if !util::bot_can_restrict(&bot, &me, chat_id).await {
-        return Ok(());
-    }
-    let Some(member) = msg.new_chat_members().and_then(|v| v.first()) else {
-        return Ok(());
-    };
-    if member.is_bot {
-        return Ok(());
-    }
+    crate::stats::join(chat_id);
+    Ok(true)
+}
+
+/// Restrict one new member and send the configured captcha challenge.
+async fn send_captcha(
+    bot: &Bot,
+    state: &BotState,
+    chat_id: i64,
+    member: &teloxide::types::User,
+    lang: &str,
+) -> HandlerResult {
     let uid = member.id.0 as i64;
     if let Err(err) = bot
         .restrict_chat_member(
@@ -855,7 +919,6 @@ pub async fn on_join_captcha(bot: Bot, msg: Message, state: BotState, me: Me) ->
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .insert((chat_id, uid), ());
-    let lang = util::lang_for(&state, &msg).await;
     let mode = repo::captcha_cfg::get_mode(&state.pool, chat_id)
         .await
         .ok()
@@ -882,7 +945,7 @@ pub async fn on_join_captcha(bot: Bot, msg: Message, state: BotState, me: Me) ->
             .unwrap_or_else(|e| e.into_inner())
             .insert((chat_id, uid), (answer, deadline));
         bot.send_message(
-            msg.chat.id,
+            ChatId(chat_id),
             format!(
                 "🔐 Captcha: berapa {} + {}? Balas dengan jawaban angkanya.",
                 a, b
@@ -902,7 +965,7 @@ pub async fn on_join_captcha(bot: Bot, msg: Message, state: BotState, me: Me) ->
             .insert((chat_id, uid), (code.clone(), deadline));
         let png = crate::antispam::make_captcha_png(&code);
         bot.send_photo(
-            msg.chat.id,
+            ChatId(chat_id),
             teloxide::types::InputFile::memory(png).file_name("captcha.png"),
         )
         .caption("🔐 Captcha: ketik kode angka di gambar ini.")
@@ -919,22 +982,69 @@ pub async fn on_join_captcha(bot: Bot, msg: Message, state: BotState, me: Me) ->
             .unwrap_or_else(|e| e.into_inner())
             .insert((chat_id, uid), (code.clone(), deadline));
         bot.send_message(
-            msg.chat.id,
+            ChatId(chat_id),
             format!("🔐 Captcha: ketik kode ini untuk verifikasi: <code>{code}</code>"),
         )
         .parse_mode(teloxide::types::ParseMode::Html)
         .await?;
         return Ok(());
     }
-    let text = crate::i18n::tf(&lang, "captcha_text", &[&util::esc(&member.first_name)]);
+    let text = crate::i18n::tf(lang, "captcha_text", &[&util::esc(&member.first_name)]);
     let kb = InlineKeyboardMarkup::new(vec![vec![InlineKeyboardButton::callback(
-        crate::i18n::t(&lang, "captcha_button"),
+        crate::i18n::t(lang, "captcha_button"),
         format!("captcha:{chat_id}:{uid}"),
     )]]);
-    bot.send_message(msg.chat.id, text)
+    bot.send_message(ChatId(chat_id), text)
         .reply_markup(kb)
         .parse_mode(teloxide::types::ParseMode::Html)
         .await?;
+    Ok(())
+}
+
+/// Watcher: new members → anti-raid / probation / fban, welcome, captcha.
+/// Handles every member in a batched join service message, not just the first.
+pub async fn on_join_captcha(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerResult {
+    util::touch(&state, &msg).await;
+    let chat_id = msg.chat.id.0;
+    if let Ok((true, _)) = repo::ferris::cleaner_get(&state.pool, chat_id).await {
+        let _ = bot.delete_message(msg.chat.id, msg.id).await;
+        return Ok(());
+    }
+    let Some(members) = msg.new_chat_members() else {
+        return Ok(());
+    };
+    let members: Vec<teloxide::types::User> =
+        members.iter().filter(|m| !m.is_bot).cloned().collect();
+    if members.is_empty() {
+        return Ok(());
+    }
+    let mut allowed = Vec::new();
+    for m in &members {
+        if join_checks(&bot, &state, &msg, chat_id, m).await? {
+            allowed.push(m.clone());
+        }
+    }
+    if allowed.is_empty() {
+        return Ok(());
+    }
+    if let Ok(Some(g)) = repo::greetings::get(&state.pool, chat_id).await
+        && g.welcome_enabled.unwrap_or(false)
+    {
+        crate::cmd_content::deliver_welcome(&bot, &state, &msg, &g).await?;
+    }
+    if !repo::captcha::enabled(&state.pool, chat_id)
+        .await
+        .unwrap_or(false)
+    {
+        return Ok(());
+    }
+    if !util::bot_can_restrict(&bot, &me, chat_id).await {
+        return Ok(());
+    }
+    let lang = util::lang_for(&state, &msg).await;
+    for m in &allowed {
+        send_captcha(&bot, &state, chat_id, m, &lang).await?;
+    }
     Ok(())
 }
 
@@ -1064,21 +1174,53 @@ pub async fn on_sticker(bot: Bot, msg: Message, state: BotState) -> HandlerResul
     Ok(())
 }
 
-/// Auto-approve join requests when the chat enabled `autoapprove`.
+/// Join requests: federation bans are declined, and `join_requests` keeps
+/// auto-approve limited to users on the approved list.
 pub async fn on_join_request(
     bot: Bot,
     req: teloxide::types::ChatJoinRequest,
     state: BotState,
 ) -> HandlerResult {
     let chat_id = req.chat.id.0;
-    if repo::features_extra::greeting_flag(&state.pool, chat_id, "auto_approve")
+    let uid = req.from.id.0 as i64;
+    if let Ok(Some((_fed, reason))) = repo::fed_join::ban_for_user(&state.pool, chat_id, uid).await
+    {
+        let _ = bot
+            .decline_chat_join_request(req.chat.id, req.from.id)
+            .await;
+        let lang = repo::chats::get(&state.pool, chat_id)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|c| c.language)
+            .unwrap_or_else(|| "en".to_string());
+        let text = crate::i18n::tf(
+            &lang,
+            "fedban_join",
+            &[&util::esc(&req.from.first_name), &util::esc(&reason)],
+        );
+        let _ = bot.send_message(req.chat.id, text).await;
+        return Ok(());
+    }
+    if !repo::features_extra::greeting_flag(&state.pool, chat_id, "auto_approve")
         .await
         .unwrap_or(false)
     {
-        let _ = bot
-            .approve_chat_join_request(req.chat.id, req.from.id)
-            .await;
+        return Ok(());
     }
+    let strict = repo::captcha_cfg::get_join_requests(&state.pool, chat_id)
+        .await
+        .unwrap_or(false);
+    if strict
+        && !repo::ferris_extra2::is_approved(&state.pool, chat_id, uid)
+            .await
+            .unwrap_or(false)
+    {
+        return Ok(());
+    }
+    let _ = bot
+        .approve_chat_join_request(req.chat.id, req.from.id)
+        .await;
     Ok(())
 }
 
@@ -1091,9 +1233,12 @@ pub async fn on_ham_callback(bot: Bot, q: CallbackQuery, state: BotState) -> Han
     let Some(rest) = data.strip_prefix("ham:") else {
         return Ok(());
     };
-    let (dismiss, id_str) = match rest.strip_prefix("no:") {
-        Some(s) => (true, s),
-        None => (false, rest),
+    let (action, id_str) = if let Some(s) = rest.strip_prefix("no:") {
+        ("dismiss", s)
+    } else if let Some(s) = rest.strip_prefix("ban:") {
+        ("ban", s)
+    } else {
+        ("ham", rest)
     };
     let Ok(id) = id_str.parse::<i64>() else {
         return Ok(());
@@ -1121,45 +1266,45 @@ pub async fn on_ham_callback(bot: Bot, q: CallbackQuery, state: BotState) -> Han
         .flatten()
         .and_then(|c| c.language)
         .unwrap_or_else(|| "en".to_string());
-    if dismiss {
-        let _ = repo::spam_alerts::delete(&state.pool, id).await;
-        let _ = bot
-            .answer_callback_query(q.id.clone())
-            .text(crate::i18n::t(&lang, "spam_alert_dismissed"))
-            .await;
-    } else {
-        let hash = crate::antispam::fnv1a_hex(&normalized);
-        repo::antispam_cfg::sample_add(
-            &state.pool,
-            chat_id,
-            "ham",
-            &text,
-            &normalized,
-            &hash,
-            sender_id,
-            uid,
-        )
-        .await?;
-        let _ = repo::spam_alerts::delete(&state.pool, id).await;
-        let _ = bot
-            .answer_callback_query(q.id.clone())
-            .text(crate::i18n::t(&lang, "spam_marked_ham"))
-            .await;
-    }
+    let done_key = match action {
+        "dismiss" => {
+            let _ = repo::spam_alerts::delete(&state.pool, id).await;
+            "spam_alert_dismissed"
+        }
+        "ban" => {
+            if sender_id != 0 {
+                let _ = bot
+                    .ban_chat_member(ChatId(chat_id), UserId(sender_id as u64))
+                    .send()
+                    .await;
+            }
+            let _ = repo::spam_alerts::delete(&state.pool, id).await;
+            "spam_alert_banned"
+        }
+        _ => {
+            let hash = crate::antispam::fnv1a_hex(&normalized);
+            repo::antispam_cfg::sample_add(
+                &state.pool,
+                chat_id,
+                "ham",
+                &text,
+                &normalized,
+                &hash,
+                sender_id,
+                uid,
+            )
+            .await?;
+            let _ = repo::spam_alerts::delete(&state.pool, id).await;
+            "spam_marked_ham"
+        }
+    };
+    let _ = bot
+        .answer_callback_query(q.id.clone())
+        .text(crate::i18n::t(&lang, done_key))
+        .await;
     if let Some(m) = q.message {
         let _ = bot
-            .edit_message_text(
-                ChatId(chat_id),
-                m.id(),
-                crate::i18n::t(
-                    &lang,
-                    if dismiss {
-                        "spam_alert_dismissed"
-                    } else {
-                        "spam_marked_ham"
-                    },
-                ),
-            )
+            .edit_message_text(m.chat().id, m.id(), crate::i18n::t(&lang, done_key))
             .await;
     }
     Ok(())
@@ -1182,6 +1327,9 @@ pub fn cleanup_maps() {
                 || q.back()
                     .is_some_and(|t| now.duration_since(*t) < Duration::from_secs(3600))
         });
+    }
+    if let Ok(mut m) = ALERT_LAST.lock() {
+        m.retain(|_, t| now.duration_since(*t) < ALERT_GAP * 10);
     }
 }
 

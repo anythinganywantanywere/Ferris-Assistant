@@ -89,3 +89,36 @@ logcat_unknown = Unknown log category. Use: settings, admin, user, automated, re
 forgetspam_usage = Usage: /forgetspam [id] — without an id every sample is removed.
 forgetspam_one_ok = Removed sample #{$a0}.
 forgetspam_one_none = No sample #{$a0} in this chat.
+spam_btn_ban = Ban sender
+spam_alert_banned = Sender banned.
+spamsamples_header = Spam samples (newest first):
+spamsamples_footer = Remove one with /forgetspam <id>.
+settings_toggles = Toggles:
+nightmode_status = nightmode: {$a0} — {$a1} → {$a2}, locks: {$a3}
+nightmode_usage = Usage: /nightmode [on|off] or /nightmode <HH:MM> <HH:MM> [locks]
+nightmode_set = Night mode {$a0} → {$a1}, locking: {$a2}
+probation_status = probation: {$a0} — duration {$a1}s
+probation_usage = Usage: /probation [on|off] or /probation <duration like 12h>
+probation_set = Probation enabled for {$a0} seconds.
+digest_status = digest: {$a0} — destination: {$a1}
+digest_usage = Usage: /digest [on|off|here|log]
+digest_dest = Digest destination set to {$a0}.
+digest_header = <b>Daily digest</b>
+digest_body = messages today: {$a0}
+    joins/leaves today: {$a1}/{$a2}
+    messages total: {$a3}
+    top commands: {$a4}
+digest_no_commands = no commands yet
+automod_status = automod: {$a0}
+    block links: {$a1}
+    block forwards: {$a2}
+    new members only: {$a3} ({$a4} days)
+    allowed domains: {$a5}
+automod_exempt_add = {$a0} is now exempt from auto-mod.
+automod_exempt_remove = {$a0} is no longer exempt from auto-mod.
+automod_exempt_none = {$a0} was not on the exempt list.
+automod_exempt_empty = The exempt list is empty.
+welcomebtn_header = {$a0} buttons:
+welcomebtn_remove_none = No button #{$a0}.
+welcomebtn_removed = Button #{$a0} removed.
+export_ok = Backup attached (settings, greetings, auto-mod, captcha, spam, logs).

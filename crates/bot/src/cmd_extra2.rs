@@ -183,6 +183,15 @@ pub async fn on_logcat_callback(bot: Bot, q: CallbackQuery, state: BotState) -> 
                 .answer_callback_query(q.id.clone())
                 .text(format!("{cat}: {}", if v { "on" } else { "off" }))
                 .await;
+            audit_setting(
+                &bot,
+                &state,
+                chat_id,
+                uid,
+                cat,
+                if v { "on" } else { "off" },
+            )
+            .await;
             if let Some((text, kb)) = logcat_view(&state, chat_id).await {
                 let _ = bot
                     .edit_message_text(ChatId(chat_id), m.id(), text)
@@ -641,14 +650,185 @@ async fn toggler(
     Ok(())
 }
 
-pub async fn digest(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerResult {
-    toggler(bot, msg, state, me, "digest_settings", "digest").await
+/// Parse `HH:MM` (or `H`) into minutes since midnight.
+fn parse_hhmm(s: &str) -> Option<i32> {
+    let (h, m) = match s.split_once(':') {
+        Some((h, m)) => (h.parse::<i32>().ok()?, m.parse::<i32>().ok()?),
+        None => (s.parse::<i32>().ok()?, 0),
+    };
+    if !(0..=23).contains(&h) || !(0..=59).contains(&m) {
+        return None;
+    }
+    Some(h * 60 + m)
 }
+
+fn fmt_hhmm(minutes: i32) -> String {
+    format!("{:02}:{:02}", minutes / 60, minutes % 60)
+}
+
 pub async fn nightmode(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerResult {
-    toggler(bot, msg, state, me, "night_mode_settings", "nightmode").await
+    if !util::admin_guard(&bot, &state, &msg, &me, false).await {
+        return Ok(());
+    }
+    let chat_id = msg.chat.id.0;
+    let lang = util::lang_for(&state, &msg).await;
+    let args = util::args_of(&msg);
+    let (sub, rest) = split_args(&args);
+    match sub.as_str() {
+        "" | "status" => {
+            let (enabled, start, end, locks) = repo::night_mode::get(&state.pool, chat_id)
+                .await?
+                .unwrap_or((false, 0, 0, String::new()));
+            let text = crate::i18n::tf(
+                &lang,
+                "nightmode_status",
+                &[
+                    if enabled { "on" } else { "off" },
+                    &fmt_hhmm(start),
+                    &fmt_hhmm(end),
+                    if locks.is_empty() { "-" } else { &locks },
+                ],
+            );
+            bot.send_message(msg.chat.id, text).await?;
+        }
+        "on" | "off" => {
+            let v = sub == "on";
+            repo::night_mode::set_enabled(&state.pool, chat_id, v).await?;
+            util::send_t(
+                &bot,
+                &state,
+                &msg,
+                "toggle_ok",
+                &["nightmode", if v { "on" } else { "off" }],
+            )
+            .await?;
+        }
+        _ => {
+            let Some(start) = parse_hhmm(&sub) else {
+                util::send_t(&bot, &state, &msg, "nightmode_usage", &[]).await?;
+                return Ok(());
+            };
+            let mut it = rest.split_whitespace();
+            let Some(end) = it.next().and_then(parse_hhmm) else {
+                util::send_t(&bot, &state, &msg, "nightmode_usage", &[]).await?;
+                return Ok(());
+            };
+            let locks_arg = it.next().unwrap_or("links,stickers");
+            let locks: Vec<&str> = locks_arg
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect();
+            if locks.is_empty()
+                || locks
+                    .iter()
+                    .any(|l| !crate::cmd_protect::LOCK_TYPES.contains(l))
+            {
+                util::send_t(&bot, &state, &msg, "nightmode_usage", &[]).await?;
+                return Ok(());
+            }
+            let joined = locks.join(",");
+            repo::night_mode::set(&state.pool, chat_id, start, end, &joined).await?;
+            util::send_t(
+                &bot,
+                &state,
+                &msg,
+                "nightmode_set",
+                &[&fmt_hhmm(start), &fmt_hhmm(end), &joined],
+            )
+            .await?;
+        }
+    }
+    Ok(())
 }
+
 pub async fn probation(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerResult {
-    toggler(bot, msg, state, me, "probation_settings", "probation").await
+    if !util::admin_guard(&bot, &state, &msg, &me, false).await {
+        return Ok(());
+    }
+    let chat_id = msg.chat.id.0;
+    let args = util::args_of(&msg);
+    let (sub, rest) = split_args(&args);
+    match sub.as_str() {
+        "" | "status" => {
+            let (enabled, secs) = repo::ferris_extra2::probation_get(&state.pool, chat_id).await?;
+            util::send_t(
+                &bot,
+                &state,
+                &msg,
+                "probation_status",
+                &[if enabled { "on" } else { "off" }, &secs.to_string()],
+            )
+            .await?;
+        }
+        "on" | "off" => {
+            let v = sub == "on";
+            let (_, secs) = repo::ferris_extra2::probation_get(&state.pool, chat_id).await?;
+            repo::ferris_extra2::probation_set(&state.pool, chat_id, v, secs).await?;
+            util::send_t(
+                &bot,
+                &state,
+                &msg,
+                "toggle_ok",
+                &["probation", if v { "on" } else { "off" }],
+            )
+            .await?;
+        }
+        _ => match util::parse_duration(&sub) {
+            Some(secs) if (3600..=2_592_000).contains(&secs) => {
+                repo::ferris_extra2::probation_set(&state.pool, chat_id, true, secs as i32).await?;
+                util::send_t(&bot, &state, &msg, "probation_set", &[&secs.to_string()]).await?;
+            }
+            _ => util::send_t(&bot, &state, &msg, "probation_usage", &[]).await?,
+        },
+    }
+    let _ = rest;
+    Ok(())
+}
+
+pub async fn digest(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerResult {
+    if !util::admin_guard(&bot, &state, &msg, &me, false).await {
+        return Ok(());
+    }
+    let chat_id = msg.chat.id.0;
+    let args = util::args_of(&msg);
+    let (sub, _rest) = split_args(&args);
+    match sub.as_str() {
+        "" | "status" => {
+            let (enabled, dest) = repo::ferris_extra2::digest_get(&state.pool, chat_id).await?;
+            let dest = if dest.is_empty() { "group" } else { &dest };
+            util::send_t(
+                &bot,
+                &state,
+                &msg,
+                "digest_status",
+                &[if enabled { "on" } else { "off" }, dest],
+            )
+            .await?;
+        }
+        "on" | "off" => {
+            let v = sub == "on";
+            repo::ferris_extra2::digest_set(&state.pool, chat_id, Some(v), None).await?;
+            util::send_t(
+                &bot,
+                &state,
+                &msg,
+                "toggle_ok",
+                &["digest", if v { "on" } else { "off" }],
+            )
+            .await?;
+        }
+        "here" | "group" => {
+            repo::ferris_extra2::digest_set(&state.pool, chat_id, None, Some("group")).await?;
+            util::send_t(&bot, &state, &msg, "digest_dest", &["group"]).await?;
+        }
+        "log" => {
+            repo::ferris_extra2::digest_set(&state.pool, chat_id, None, Some("log")).await?;
+            util::send_t(&bot, &state, &msg, "digest_dest", &["log"]).await?;
+        }
+        _ => util::send_t(&bot, &state, &msg, "digest_usage", &[]).await?,
+    }
+    Ok(())
 }
 pub async fn spamdb(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerResult {
     toggler(bot, msg, state, me, "spam_db_settings", "spamdb").await
@@ -694,7 +874,10 @@ pub async fn spam(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerRes
     toggler(bot, msg, state, me, "spam_filter_settings", "spamfilter").await
 }
 
-pub async fn spamsamples(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
+pub async fn spamsamples(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerResult {
+    if !util::admin_guard(&bot, &state, &msg, &me, false).await {
+        return Ok(());
+    }
     let chat_id = msg.chat.id.0;
     let arg = util::args_of(&msg).trim().to_ascii_lowercase();
     if arg == "list" {
@@ -703,12 +886,14 @@ pub async fn spamsamples(bot: Bot, msg: Message, state: BotState) -> HandlerResu
             util::send_t(&bot, &state, &msg, "spamsamples_count", &["0"]).await?;
             return Ok(());
         }
-        let mut out = String::from("Spam samples (newest first):\n");
+        let lang = util::lang_for(&state, &msg).await;
+        let mut out = crate::i18n::t(&lang, "spamsamples_header");
         for (id, label, text) in rows {
             let preview: String = text.chars().take(60).collect();
-            out.push_str(&format!("#{id} [{label}] {preview}\n"));
+            out.push_str(&format!("\n#{id} [{label}] {preview}"));
         }
-        out.push_str("\nRemove one with /forgetspam <id>.");
+        out.push('\n');
+        out.push_str(&crate::i18n::t(&lang, "spamsamples_footer"));
         bot.send_message(msg.chat.id, out).await?;
         return Ok(());
     }
@@ -900,6 +1085,15 @@ pub async fn on_settings_callback(bot: Bot, q: CallbackQuery, state: BotState) -
         },
     };
     let label = format!("{key}: {}", if v { "on" } else { "off" });
+    audit_setting(
+        &bot,
+        &state,
+        chat_id,
+        uid,
+        key,
+        if v { "on" } else { "off" },
+    )
+    .await;
     let _ = bot.answer_callback_query(q.id.clone()).text(label).await;
     Ok(())
 }
@@ -909,6 +1103,30 @@ fn split_args(args: &str) -> (String, String) {
         Some((a, b)) => (a.trim().to_ascii_lowercase(), b.trim().to_string()),
         None => (args.trim().to_ascii_lowercase(), String::new()),
     }
+}
+
+/// Send a settings change to the chat's log channel when one is configured
+/// and the `settings` log category is on.
+async fn audit_setting(
+    bot: &Bot,
+    state: &BotState,
+    chat_id: i64,
+    uid: i64,
+    key: &str,
+    value: &str,
+) {
+    let Ok(Some(ch)) = repo::logchannels::get(&state.pool, chat_id).await else {
+        return;
+    };
+    if !repo::ferris_extra2::log_category_on(&state.pool, chat_id, "settings")
+        .await
+        .unwrap_or(true)
+    {
+        return;
+    }
+    let _ = bot
+        .send_message(ChatId(ch), format!("[settings] {key}={value} by {uid}"))
+        .await;
 }
 
 /// `/automod` — link / forward blocking for new members with a domain allowlist.
@@ -935,19 +1153,61 @@ pub async fn automod(bot: Bot, msg: Message, state: BotState, me: Me) -> Handler
                 None => (false, true, false, true, 7, Vec::new()),
             };
             let allow_txt = if allow.is_empty() {
-                "none".to_string()
+                "-".to_string()
             } else {
                 allow.join(", ")
             };
-            let text = format!(
-                "automod: {}\nblock links: {}\nblock forwards: {}\nnew members only: {} ({} days)\nallowed domains: {allow_txt}",
-                onoff(enabled),
-                onoff(links),
-                onoff(forwards),
-                onoff(newonly),
-                days
+            let lang = util::lang_for(&state, &msg).await;
+            let text = crate::i18n::tf(
+                &lang,
+                "automod_status",
+                &[
+                    onoff(enabled),
+                    onoff(links),
+                    onoff(forwards),
+                    onoff(newonly),
+                    &days.to_string(),
+                    &allow_txt,
+                ],
             );
             bot.send_message(msg.chat.id, text).await?;
+        }
+        "exempt" => {
+            let Some((uid, name)) = util::resolve_target(&state, &msg, rest.trim()).await else {
+                util::send_t(&bot, &state, &msg, "reply_or_id", &[]).await?;
+                return Ok(());
+            };
+            let by = msg.from.as_ref().map(|u| u.id.0 as i64).unwrap_or(0);
+            repo::automod::exempt_add(&state.pool, chat_id, uid, by).await?;
+            util::send_t(&bot, &state, &msg, "automod_exempt_add", &[&name]).await?;
+        }
+        "unexempt" => {
+            let Some((uid, name)) = util::resolve_target(&state, &msg, rest.trim()).await else {
+                util::send_t(&bot, &state, &msg, "reply_or_id", &[]).await?;
+                return Ok(());
+            };
+            let removed = repo::automod::exempt_remove(&state.pool, chat_id, uid).await?;
+            util::send_t(
+                &bot,
+                &state,
+                &msg,
+                if removed {
+                    "automod_exempt_remove"
+                } else {
+                    "automod_exempt_none"
+                },
+                &[&name],
+            )
+            .await?;
+        }
+        "exemptlist" => {
+            let list = repo::automod::exempt_list(&state.pool, chat_id).await?;
+            if list.is_empty() {
+                util::send_t(&bot, &state, &msg, "automod_exempt_empty", &[]).await?;
+            } else {
+                let lines: Vec<String> = list.iter().map(|u| u.to_string()).collect();
+                bot.send_message(msg.chat.id, lines.join("\n")).await?;
+            }
         }
         "on" | "off" => {
             let v = sub == "on";
