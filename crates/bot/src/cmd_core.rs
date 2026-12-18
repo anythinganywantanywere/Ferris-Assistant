@@ -229,11 +229,11 @@ fn command_view(lang: &str, name: &str) -> Option<(String, InlineKeyboardMarkup)
             "help:close",
         )],
     ];
-    if !c.usage.contains('<') && !c.usage.contains('[') {
+    if is_runnable(c.name) && !c.usage.contains('<') && !c.usage.contains('[') {
         rows.insert(
             0,
             vec![InlineKeyboardButton::callback(
-                "▶ Run",
+                i18n::t(lang, "help_btn_run"),
                 format!("run:{}", c.name),
             )],
         );
@@ -395,12 +395,99 @@ pub async fn lang(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
     Ok(())
 }
 
-/// Callback `run:<name>`: run a no-argument info command from the help card.
+/// Commands that are safe to run from a help card: no arguments, read-only.
+/// The Run button is shown only for these, so it never silently does nothing.
+pub const RUNNABLE: &[&str] = &[
+    "start",
+    "ping",
+    "id",
+    "help",
+    "commands",
+    "extend",
+    "about",
+    "donate",
+    "stat",
+    "stats",
+    "runs",
+    "botstats",
+    "chatinfo",
+    "top",
+    "rank",
+    "notes",
+    "filters",
+    "rules",
+    "locks",
+    "locktypes",
+    "blacklists",
+    "flood",
+    "disabled",
+    "adminlist",
+    "banlist",
+    "reports",
+    "chatlist",
+    "logchannel",
+    "settings",
+    "reactions",
+    "gbanlist",
+    "fbanlist",
+    "chatfed",
+    "fedadmins",
+    "fedstat",
+    "fedrules",
+    "fedsubs",
+    "myfeds",
+    "approval",
+    "approved",
+    "teamusers",
+    "backup",
+    "greet",
+    "nightmode",
+    "digest",
+    "probation",
+    "automod",
+    "logcategories",
+    "spamsamples",
+    "captchapending",
+    "timezone",
+    "captcha",
+];
+
+/// True when the help card may offer a Run button for `name`.
+pub fn is_runnable(name: &str) -> bool {
+    RUNNABLE.contains(&name)
+}
+
+/// Handlers that need the bot's `Me`; fetched once when the button is pressed.
+const NEEDS_ME: &[&str] = &[
+    "settings",
+    "banlist",
+    "fbanlist",
+    "reports",
+    "backup",
+    "greet",
+    "nightmode",
+    "digest",
+    "probation",
+    "automod",
+    "logcategories",
+    "spamsamples",
+    "timezone",
+    "captcha",
+];
+
+/// Callback `run:<name>`: run a no-argument command from the help card.
 pub async fn on_run_callback(bot: Bot, q: CallbackQuery, state: BotState) -> HandlerResult {
     crate::CALLBACKS_TOTAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let Some(name) = q.data.as_deref().and_then(|d| d.strip_prefix("run:")) else {
         return Ok(());
     };
+    if !is_runnable(name) {
+        let _ = bot
+            .answer_callback_query(q.id.clone())
+            .text("This command needs arguments — see the usage above.")
+            .await;
+        return Ok(());
+    }
     let Some(m) = q
         .message
         .as_ref()
@@ -410,15 +497,106 @@ pub async fn on_run_callback(bot: Bot, q: CallbackQuery, state: BotState) -> Han
         return Ok(());
     };
     let _ = bot.answer_callback_query(q.id.clone()).await;
+    let me = if NEEDS_ME.contains(&name) {
+        bot.get_me().await.ok()
+    } else {
+        None
+    };
     match name {
+        "start" => start(bot, m, state).await,
         "ping" => ping(bot, m, state).await,
         "id" => id(bot, m, state).await,
         "help" => help(bot, m, state).await,
-        "stat" => crate::cmd_extra::stat(bot, m, state).await,
-        "about" => crate::cmd_extra::about(bot, m, state).await,
-        "donate" => crate::cmd_extra::donate(bot, m, state).await,
         "commands" => crate::cmd_extra::commands(bot, m, state).await,
         "extend" => crate::cmd_extra::extend(bot, m, state).await,
+        "about" => crate::cmd_extra::about(bot, m, state).await,
+        "donate" => crate::cmd_extra::donate(bot, m, state).await,
+        "stat" => crate::cmd_extra::stat(bot, m, state).await,
+        "runs" => crate::cmd_extra::runs(bot, m, state).await,
+        "stats" => crate::cmd_ferris::stats(bot, m, state).await,
+        "botstats" => crate::cmd_ferris::botstats(bot, m, state).await,
+        "chatinfo" => crate::cmd_ferris::chatinfo(bot, m, state).await,
+        "top" => crate::cmd_community::top(bot, m, state).await,
+        "rank" => crate::cmd_community::rank(bot, m, state).await,
+        "notes" => crate::cmd_content::notes(bot, m, state).await,
+        "filters" => crate::cmd_content::filters(bot, m, state).await,
+        "rules" => crate::cmd_content::rules(bot, m, state).await,
+        "locks" => crate::cmd_protect::locks(bot, m, state).await,
+        "locktypes" => crate::cmd_protect::locktypes(bot, m, state).await,
+        "blacklists" => crate::cmd_protect::blacklists(bot, m, state).await,
+        "flood" => crate::cmd_protect::flood(bot, m, state).await,
+        "disabled" => crate::cmd_misc::disabled(bot, m, state).await,
+        "adminlist" => crate::cmd_misc::adminlist(bot, m, state).await,
+        "chatlist" => crate::cmd_ferris::chatlist(bot, m, state).await,
+        "logchannel" => crate::cmd_mod::logchannel(bot, m, state).await,
+        "reactions" => crate::cmd_ferris::reactions(bot, m, state).await,
+        "gbanlist" => crate::cmd_ferris::gbanlist(bot, m, state).await,
+        "chatfed" => crate::cmd_extra2::chatfed(bot, m, state).await,
+        "fedadmins" => crate::cmd_extra2::fedadmins(bot, m, state).await,
+        "fedstat" => crate::cmd_extra2::fedstat(bot, m, state).await,
+        "fedrules" => crate::cmd_ferris::fedrules(bot, m, state).await,
+        "fedsubs" => crate::cmd_extra2::fedsubs(bot, m, state).await,
+        "myfeds" => crate::cmd_extra2::myfeds(bot, m, state).await,
+        "approval" => crate::cmd_extra2::approval(bot, m, state).await,
+        "approved" => crate::cmd_extra2::approved(bot, m, state).await,
+        "teamusers" => crate::cmd_ferris::teamusers(bot, m, state).await,
+        "captchapending" => crate::cmd_extra::captchapending(bot, m, state).await,
+        "settings" => match me {
+            Some(me) => crate::cmd_settings::settings(bot, m, state, me).await,
+            None => Ok(()),
+        },
+        "banlist" => match me {
+            Some(me) => crate::cmd_mod::banlist(bot, m, state, me).await,
+            None => Ok(()),
+        },
+        "fbanlist" => match me {
+            Some(me) => crate::cmd_fed::fbanlist(bot, m, state, me).await,
+            None => Ok(()),
+        },
+        "reports" => match me {
+            Some(me) => crate::cmd_misc::reports(bot, m, state, me).await,
+            None => Ok(()),
+        },
+        "backup" => match me {
+            Some(me) => crate::cmd_community::backup(bot, m, state, me).await,
+            None => Ok(()),
+        },
+        "greet" => match me {
+            Some(me) => crate::cmd_community::greet(bot, m, state, me).await,
+            None => Ok(()),
+        },
+        "nightmode" => match me {
+            Some(me) => crate::cmd_extra2::nightmode(bot, m, state, me).await,
+            None => Ok(()),
+        },
+        "digest" => match me {
+            Some(me) => crate::cmd_extra2::digest(bot, m, state, me).await,
+            None => Ok(()),
+        },
+        "probation" => match me {
+            Some(me) => crate::cmd_extra2::probation(bot, m, state, me).await,
+            None => Ok(()),
+        },
+        "automod" => match me {
+            Some(me) => crate::cmd_extra2::automod(bot, m, state, me).await,
+            None => Ok(()),
+        },
+        "logcategories" => match me {
+            Some(me) => crate::cmd_extra2::logcategories(bot, m, state, me).await,
+            None => Ok(()),
+        },
+        "spamsamples" => match me {
+            Some(me) => crate::cmd_extra2::spamsamples(bot, m, state, me).await,
+            None => Ok(()),
+        },
+        "timezone" => match me {
+            Some(me) => crate::cmd_extra2::timezone(bot, m, state, me).await,
+            None => Ok(()),
+        },
+        "captcha" => match me {
+            Some(me) => crate::cmd_protect::captcha(bot, m, state, me).await,
+            None => Ok(()),
+        },
         _ => Ok(()),
     }
 }
@@ -468,6 +646,28 @@ mod tests {
     /// Every command card must be valid Telegram HTML: any `<` in the text has
     /// to open one of the tags Telegram accepts, otherwise the whole message is
     /// rejected and the user gets no reply at all.
+    #[test]
+    fn run_button_only_for_runnable_commands() {
+        assert!(is_runnable("notes"));
+        assert!(is_runnable("settings"));
+        assert!(!is_runnable("ban"));
+        assert!(!is_runnable("warn"));
+
+        use teloxide::types::InlineKeyboardButtonKind;
+        let has_run = |kb: &InlineKeyboardMarkup| {
+            kb.inline_keyboard.iter().flatten().any(|b| {
+                matches!(&b.kind, InlineKeyboardButtonKind::CallbackData(d) if d.starts_with("run:"))
+            })
+        };
+        let (_, notes_kb) = command_view("en", "notes").expect("notes card");
+        assert!(has_run(&notes_kb), "notes should offer Run");
+        let (_, ban_kb) = command_view("en", "ban").expect("ban card");
+        assert!(
+            !has_run(&ban_kb),
+            "ban takes arguments and must not offer Run"
+        );
+    }
+
     #[test]
     fn command_cards_use_only_supported_html_tags() {
         let allowed = [

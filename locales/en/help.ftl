@@ -26,3 +26,4 @@ help_tip_replace = Replace the text inside &lt;angle brackets&gt; with the real 
 help_tip_none = No arguments needed — just run the command.
 help_btn_menu = 🏠 Menu
 help_search_title = Search results for {$q}
+help_btn_run = ▶ Run

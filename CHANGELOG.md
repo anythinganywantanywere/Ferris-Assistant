@@ -30,3 +30,4 @@
 - `/top`, `/rank`, `/poll`, `/purgeuser` (recent messages the bot has seen), `/backup` weekly JSON backups, permapin re-pinning, federation log channel
 - Startup registers the command menu and bot descriptions; inline mode handler; `/stats` JSON and `/dashboard` HTML; digest shows the busiest hour
 - `cmd_ferris.rs` split (`cmd_settings.rs`, `cmd_community.rs`), `docs/ARCHITECTURE.md`, `docs/STATUS.md`, CI Rust cache
+- Help "Run" button fixed: it is only shown for commands that take no arguments, dispatches every one of them, and answers "needs arguments" instead of doing nothing

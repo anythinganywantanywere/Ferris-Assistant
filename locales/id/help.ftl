@@ -26,3 +26,4 @@ help_tip_replace = Ganti teks dalam &lt;kurung runcing&gt; dengan nilai aslinya.
 help_tip_none = Tidak butuh argumen — cukup ketik commandnya.
 help_btn_menu = 🏠 Menu
 help_search_title = Hasil pencarian untuk {$q}
+help_btn_run = ▶ Jalankan

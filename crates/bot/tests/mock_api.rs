@@ -1287,3 +1287,47 @@ async fn new_member_only_lock_skips_established_members() {
     cmd_protect::on_text(bot, new, state.clone()).await.unwrap();
     assert_eq!(calls_named(&calls, "deletemessage").len(), 1);
 }
+
+#[tokio::test]
+async fn run_button_executes_runnable_commands() {
+    let chat_id = BASE_CHAT_ID - 50;
+    let Some((bot, state, calls)) = setup(chat_id).await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    let q: CallbackQuery = serde_json::from_value(json!({
+        "id": "cb-run-1",
+        "from": user_json(ADMIN_ID, "Admin"),
+        "chat_instance": "ci",
+        "message": message_json(chat_id, 900, "card"),
+        "data": "run:notes"
+    }))
+    .unwrap();
+    ferris_bot::cmd_core::on_run_callback(bot.clone(), q, state.clone())
+        .await
+        .unwrap();
+    assert!(
+        !calls_named(&calls, "sendmessage").is_empty(),
+        "run:notes must actually answer"
+    );
+
+    let q: CallbackQuery = serde_json::from_value(json!({
+        "id": "cb-run-2",
+        "from": user_json(ADMIN_ID, "Admin"),
+        "chat_instance": "ci",
+        "message": message_json(chat_id, 901, "card"),
+        "data": "run:ban"
+    }))
+    .unwrap();
+    ferris_bot::cmd_core::on_run_callback(bot, q, state.clone())
+        .await
+        .unwrap();
+    let answers = calls_named(&calls, "answercallbackquery");
+    assert!(
+        answers.iter().any(|a| a
+            .get("text")
+            .and_then(|t| t.as_str())
+            .is_some_and(|t| t.contains("needs arguments"))),
+        "{answers:?}"
+    );
+}
