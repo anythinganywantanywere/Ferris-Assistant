@@ -635,13 +635,31 @@ pub mod reports {
         Ok(row.map(|(c, u, s)| (c, u, s.unwrap_or_default())))
     }
 
-    pub async fn set_status(pool: &PgPool, id: i64, status: &str) -> R<bool> {
-        let res = sqlx::query("UPDATE reports SET status = $2, updated_at = now() WHERE id = $1")
-            .bind(id)
-            .bind(status)
-            .execute(pool)
-            .await?;
+    pub async fn set_status(pool: &PgPool, id: i64, status: &str, by: i64) -> R<bool> {
+        let res = sqlx::query(
+            "UPDATE reports SET status = $2, resolved_at = now(), resolved_by = $3, \
+             updated_at = now() WHERE id = $1",
+        )
+        .bind(id)
+        .bind(status)
+        .bind(by)
+        .execute(pool)
+        .await?;
         Ok(res.rows_affected() > 0)
+    }
+
+    /// Remember where the report card was posted so actions can edit it later.
+    pub async fn set_admin_card(pool: &PgPool, id: i64, chat_id: i64, msg_id: i64) -> R<()> {
+        sqlx::query(
+            "UPDATE reports SET admin_chat_id = $2, admin_message_id = $3, updated_at = now() \
+             WHERE id = $1",
+        )
+        .bind(id)
+        .bind(chat_id)
+        .bind(msg_id)
+        .execute(pool)
+        .await?;
+        Ok(())
     }
 
     pub async fn recent(pool: &PgPool, chat_id: i64) -> R<Vec<(i64, String, String)>> {
@@ -1249,23 +1267,6 @@ pub mod ferris_extra {
             .await?;
         Ok(res.rows_affected() > 0)
     }
-
-    pub async fn captcha_clear(pool: &PgPool, chat_id: i64) -> R<u64> {
-        let res = sqlx::query("DELETE FROM captcha_attempts WHERE chat_id = $1")
-            .bind(chat_id)
-            .execute(pool)
-            .await?;
-        Ok(res.rows_affected())
-    }
-
-    pub async fn captcha_pending(pool: &PgPool, chat_id: i64) -> R<i64> {
-        let row: (i64,) =
-            sqlx::query_as("SELECT count(*) FROM captcha_attempts WHERE chat_id = $1")
-                .bind(chat_id)
-                .fetch_one(pool)
-                .await?;
-        Ok(row.0)
-    }
 }
 
 pub mod ferris_extra2 {
@@ -1329,39 +1330,6 @@ pub mod ferris_extra2 {
         };
         sqlx::query(insert).bind(chat_id).execute(pool).await?;
         Ok(true)
-    }
-
-    /// Read the `enabled` flag of one of the known settings tables.
-    pub async fn enabled_state(pool: &PgPool, table: &str, chat_id: i64) -> R<bool> {
-        let sql = match table {
-            "digest_settings" => {
-                "SELECT COALESCE(enabled,false) FROM digest_settings WHERE chat_id = $1"
-            }
-            "night_mode_settings" => {
-                "SELECT COALESCE(enabled,false) FROM night_mode_settings WHERE chat_id = $1"
-            }
-            "probation_settings" => {
-                "SELECT COALESCE(enabled,false) FROM probation_settings WHERE chat_id = $1"
-            }
-            "ai_spam_settings" => {
-                "SELECT COALESCE(enabled,false) FROM ai_spam_settings WHERE chat_id = $1"
-            }
-            "spam_db_settings" => {
-                "SELECT COALESCE(enabled,false) FROM spam_db_settings WHERE chat_id = $1"
-            }
-            "spam_filter_settings" => {
-                "SELECT COALESCE(mode,'off') <> 'off' FROM spam_filter_settings WHERE chat_id = $1"
-            }
-            "ephemeral_settings" => {
-                "SELECT COALESCE(enabled,false) FROM ephemeral_settings WHERE chat_id = $1"
-            }
-            _ => return Ok(false),
-        };
-        let row: Option<(bool,)> = sqlx::query_as(sql)
-            .bind(chat_id)
-            .fetch_optional(pool)
-            .await?;
-        Ok(row.map(|r| r.0).unwrap_or(false))
     }
 
     pub async fn rules_toggle_private(pool: &PgPool, chat_id: i64) -> R<bool> {
@@ -1430,9 +1398,10 @@ pub mod ferris_extra2 {
         greeting_toggle(pool, chat_id, "goodbye_clean_old").await
     }
 
-    pub type LogRow = (i64, bool, bool, bool, bool, bool, bool, bool);
+    pub type LogRow = (i64, bool, bool, bool, bool, bool, bool, bool, bool);
     type LogRowRaw = (
         i64,
+        Option<bool>,
         Option<bool>,
         Option<bool>,
         Option<bool>,
@@ -1443,14 +1412,14 @@ pub mod ferris_extra2 {
     );
 
     pub async fn log_row(pool: &PgPool, chat_id: i64) -> R<Option<LogRow>> {
-        let row: Option<LogRowRaw> =
-            sqlx::query_as(
-                "SELECT log_channel_id, cat_settings, cat_admin, cat_user, cat_automated, cat_reports, cat_other, cat_warns \
+        let row: Option<LogRowRaw> = sqlx::query_as(
+            "SELECT log_channel_id, cat_settings, cat_admin, cat_user, cat_automated, \
+                 cat_reports, cat_other, cat_warns, cat_joins \
                  FROM log_channels WHERE chat_id = $1",
-            )
-            .bind(chat_id)
-            .fetch_optional(pool)
-            .await?;
+        )
+        .bind(chat_id)
+        .fetch_optional(pool)
+        .await?;
         Ok(row.map(|r| {
             (
                 r.0,
@@ -1461,6 +1430,7 @@ pub mod ferris_extra2 {
                 r.5.unwrap_or(false),
                 r.6.unwrap_or(false),
                 r.7.unwrap_or(false),
+                r.8.unwrap_or(false),
             )
         }))
     }
@@ -1498,6 +1468,10 @@ pub mod ferris_extra2 {
                 "UPDATE log_channels SET cat_warns = NOT cat_warns, updated_at = now() \
                  WHERE chat_id = $1 RETURNING cat_warns"
             }
+            "joins" => {
+                "UPDATE log_channels SET cat_joins = NOT cat_joins, updated_at = now() \
+                 WHERE chat_id = $1 RETURNING cat_joins"
+            }
             _ => return Ok(None),
         };
         let row: Option<(bool,)> = sqlx::query_as(sql)
@@ -1518,6 +1492,7 @@ pub mod ferris_extra2 {
             "reports" => "SELECT cat_reports FROM log_channels WHERE chat_id = $1",
             "other" => "SELECT cat_other FROM log_channels WHERE chat_id = $1",
             "warns" => "SELECT cat_warns FROM log_channels WHERE chat_id = $1",
+            "joins" => "SELECT cat_joins FROM log_channels WHERE chat_id = $1",
             _ => return Ok(false),
         };
         let row: Option<(bool,)> = sqlx::query_as(sql)
@@ -1550,6 +1525,9 @@ pub mod ferris_extra2 {
             }
             "warns" => {
                 "UPDATE log_channels SET cat_warns = $2, updated_at = now() WHERE chat_id = $1"
+            }
+            "joins" => {
+                "UPDATE log_channels SET cat_joins = $2, updated_at = now() WHERE chat_id = $1"
             }
             _ => return Ok(()),
         };
@@ -1622,6 +1600,16 @@ pub mod ferris_extra2 {
         .fetch_optional(pool)
         .await?;
         Ok(row.unwrap_or((false, 86_400)))
+    }
+
+    /// Whether probation keeps text but blocks media (default true).
+    pub async fn probation_block_media(pool: &PgPool, chat_id: i64) -> R<bool> {
+        let row: Option<(bool,)> =
+            sqlx::query_as("SELECT block_media FROM probation_settings WHERE chat_id = $1")
+                .bind(chat_id)
+                .fetch_optional(pool)
+                .await?;
+        Ok(row.map(|r| r.0).unwrap_or(true))
     }
 
     pub async fn probation_set(pool: &PgPool, chat_id: i64, enabled: bool, duration: i32) -> R<()> {

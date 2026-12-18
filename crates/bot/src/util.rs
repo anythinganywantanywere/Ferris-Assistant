@@ -7,7 +7,7 @@ use ferris_cache::CacheError;
 use ferris_db::repo;
 use teloxide::prelude::*;
 use teloxide::types::Me;
-use teloxide::types::{ChatMemberKind, Message, UserId};
+use teloxide::types::{ChatId, ChatMemberKind, Message, UserId};
 
 use crate::state::BotState;
 
@@ -262,6 +262,20 @@ pub fn parse_duration(input: &str) -> Option<i64> {
         _ => return None,
     };
     Some(n * mult)
+}
+
+/// Mirror a join/leave line to the chat's log channel when `cat_joins` is on.
+pub async fn log_join_leave(bot: &Bot, state: &BotState, chat_id: i64, text: String) {
+    let Ok(Some(ch)) = repo::logchannels::get(&state.pool, chat_id).await else {
+        return;
+    };
+    if !repo::ferris_extra2::log_category_on(&state.pool, chat_id, "joins")
+        .await
+        .unwrap_or(true)
+    {
+        return;
+    }
+    let _ = bot.send_message(ChatId(ch), text).await;
 }
 
 /// Cached federation-ban lookup for a chat member (5 minutes).

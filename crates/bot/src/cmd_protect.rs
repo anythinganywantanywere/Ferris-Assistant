@@ -153,7 +153,21 @@ pub async fn setflood(bot: Bot, msg: Message, state: BotState, me: Me) -> Handle
     if !util::admin_guard(&bot, &state, &msg, &me, false).await {
         return Ok(());
     }
-    match util::args_of(&msg).trim().parse::<i64>() {
+    let args = util::args_of(&msg).to_lowercase();
+    let mut parts = args.split_whitespace();
+    let first = parts.next().unwrap_or("");
+    // `/setflood media <n>` sets the separate media limit.
+    if first == "media" {
+        match parts.next().and_then(|v| v.parse::<i64>().ok()) {
+            Some(n) if n >= 0 => {
+                repo::antiflood::set_media_limit(&state.pool, msg.chat.id.0, n).await?;
+                util::send_t(&bot, &state, &msg, "flood_media_set", &[&n.to_string()]).await?;
+            }
+            _ => util::send_t(&bot, &state, &msg, "flood_usage", &[]).await?,
+        }
+        return Ok(());
+    }
+    match first.parse::<i64>() {
         Ok(0) => {
             repo::antiflood::set_limit(&state.pool, msg.chat.id.0, 0).await?;
             util::send_t(&bot, &state, &msg, "flood_off", &[]).await?;
@@ -170,14 +184,20 @@ pub async fn setflood(bot: Bot, msg: Message, state: BotState, me: Me) -> Handle
 pub async fn flood(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
     match repo::antiflood::get(&state.pool, msg.chat.id.0).await? {
         Some(a) if a.flood_limit.unwrap_or(0) > 0 => {
-            util::send_t(
-                &bot,
-                &state,
-                &msg,
-                "flood_current",
-                &[&a.flood_limit.unwrap_or(0).to_string()],
-            )
-            .await?;
+            let limit = a.flood_limit.unwrap_or(0);
+            let media = a.media_limit.unwrap_or(0);
+            if media > 0 {
+                util::send_t(
+                    &bot,
+                    &state,
+                    &msg,
+                    "flood_current_media",
+                    &[&limit.to_string(), &media.to_string()],
+                )
+                .await?;
+            } else {
+                util::send_t(&bot, &state, &msg, "flood_current", &[&limit.to_string()]).await?;
+            }
         }
         _ => util::send_t(&bot, &state, &msg, "flood_off", &[]).await?,
     }
@@ -902,8 +922,17 @@ async fn join_checks(
         }
     }
     if let Ok(Some(secs)) = repo::features_extra::probation_duration(&state.pool, chat_id).await {
+        // `block_media` keeps text allowed but blocks photos/videos/files.
+        let perms = if repo::ferris_extra2::probation_block_media(&state.pool, chat_id)
+            .await
+            .unwrap_or(true)
+        {
+            ChatPermissions::SEND_MESSAGES
+        } else {
+            ChatPermissions::empty()
+        };
         let _ = bot
-            .restrict_chat_member(ChatId(chat_id), target, ChatPermissions::empty())
+            .restrict_chat_member(ChatId(chat_id), target, perms)
             .send()
             .await;
         let bot2 = bot.clone();
@@ -933,6 +962,13 @@ async fn join_checks(
         return Ok(false);
     }
     crate::stats::join(chat_id);
+    util::log_join_leave(
+        bot,
+        state,
+        chat_id,
+        format!("[join] {} ({})", util::esc(&member.first_name), member.id.0),
+    )
+    .await;
     Ok(true)
 }
 

@@ -46,6 +46,15 @@ of scope. Update this file whenever a feature lands.
   plain unpin because Telegram sends no update for that.
 - **Weekly backups require a log channel or fall back to the chat itself.**
 
+## Removed
+
+- Legacy tables from the Python bot that nothing referenced (`stored_messages`,
+  `captcha_attempts`, `captcha_muted_users`, `join_request_captchas`,
+  `moderation_events`, `probation_members`, `report_auto_mutes`,
+  `report_chat_settings`, `warn_entries`, `channels`, `disable_chat_settings`) and the
+  unused columns on live tables were dropped in `20261217000400_drop_legacy.sql` /
+  `20261217000500_drop_probation_cols.sql`.
+
 ## Out of scope
 
 - Deleting a user's full message history (API limitation, see above).

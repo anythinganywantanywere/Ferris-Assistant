@@ -96,7 +96,7 @@ pub async fn log_cmd(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
 /// Text and keyboard for the log-category panel (shared by the command and
 /// its callbacks so both render identically).
 async fn logcat_view(state: &BotState, chat_id: i64) -> Option<(String, InlineKeyboardMarkup)> {
-    let (_ch, s, a, u, au, r, o, w) = repo::ferris_extra2::log_row(&state.pool, chat_id)
+    let (_ch, s, a, u, au, r, o, w, j) = repo::ferris_extra2::log_row(&state.pool, chat_id)
         .await
         .ok()??;
     let names = [
@@ -107,6 +107,7 @@ async fn logcat_view(state: &BotState, chat_id: i64) -> Option<(String, InlineKe
         ("reports", r),
         ("other", o),
         ("warns", w),
+        ("joins", j),
     ];
     let text = names
         .iter()

@@ -239,9 +239,9 @@ pub async fn build_backup(
     let logcats = repo::ferris_extra2::log_row(pool, cid).await?;
     let log_json = serde_json::json!({
         "channel": repo::logchannels::get(pool, cid).await?,
-        "categories": logcats.map(|(_, s, a, u, au, r, o, w)| serde_json::json!({
+        "categories": logcats.map(|(_, s, a, u, au, r, o, w, j)| serde_json::json!({
             "settings": s, "admin": a, "user": u, "automated": au,
-            "reports": r, "other": o, "warns": w,
+            "reports": r, "other": o, "warns": w, "joins": j,
         })),
     });
 
@@ -528,6 +528,7 @@ pub async fn apply_backup(
                 "reports",
                 "other",
                 "warns",
+                "joins",
             ] {
                 if let Some(on) = cats.get(cat).and_then(|x| x.as_bool()) {
                     repo::ferris_extra2::log_category_set(pool, cid, cat, on).await?;

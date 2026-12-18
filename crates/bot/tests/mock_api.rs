@@ -1108,6 +1108,7 @@ async fn top_and_rank_use_member_stats() {
         return;
     };
     let day = ferris_bot::stats::today();
+    repo::chat_stats::clear(&state.pool, chat_id).await.unwrap();
     repo::chat_stats::bump_member(&state.pool, chat_id, &day, MEMBER_ID, 7)
         .await
         .unwrap();
@@ -1330,4 +1331,71 @@ async fn run_button_executes_runnable_commands() {
             .is_some_and(|t| t.contains("needs arguments"))),
         "{answers:?}"
     );
+}
+
+#[tokio::test]
+async fn setflood_media_sets_the_separate_limit() {
+    let chat_id = BASE_CHAT_ID - 51;
+    let Some((bot, state, _calls)) = setup(chat_id).await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    let me: teloxide::types::Me = serde_json::from_value(me_json()).unwrap();
+    let update: Message =
+        serde_json::from_value(admin_message_json(chat_id, 90, "/setflood media 5")).unwrap();
+    cmd_protect::setflood(bot, update, state.clone(), me)
+        .await
+        .unwrap();
+    let cfg = repo::antiflood::get(&state.pool, chat_id)
+        .await
+        .unwrap()
+        .expect("antiflood row");
+    assert_eq!(cfg.media_limit, Some(5));
+}
+
+#[tokio::test]
+async fn disable_rejects_unknown_commands() {
+    let chat_id = BASE_CHAT_ID - 52;
+    let Some((bot, state, calls)) = setup(chat_id).await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    let me: teloxide::types::Me = serde_json::from_value(me_json()).unwrap();
+    let update: Message =
+        serde_json::from_value(admin_message_json(chat_id, 91, "/disable nonsense")).unwrap();
+    ferris_bot::cmd_misc::disable(bot, update, state.clone(), me)
+        .await
+        .unwrap();
+    assert!(
+        !repo::disable::is_disabled(&state.pool, chat_id, "nonsense")
+            .await
+            .unwrap()
+    );
+    let texts: Vec<String> = calls_named(&calls, "sendmessage")
+        .iter()
+        .filter_map(|m| m.get("text").and_then(|t| t.as_str()).map(str::to_string))
+        .collect();
+    assert!(
+        texts.iter().any(|t| t.contains("Unknown command")),
+        "{texts:?}"
+    );
+}
+
+#[tokio::test]
+async fn joins_log_category_is_toggleable() {
+    let chat_id = BASE_CHAT_ID - 53;
+    let Some((_bot, state, _calls)) = setup(chat_id).await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+    repo::logchannels::set(&state.pool, chat_id, chat_id - 1)
+        .await
+        .unwrap();
+    let before = repo::ferris_extra2::log_category_on(&state.pool, chat_id, "joins")
+        .await
+        .unwrap();
+    let after = repo::ferris_extra2::log_category_toggle(&state.pool, chat_id, "joins")
+        .await
+        .unwrap();
+    assert_eq!(after, Some(!before));
 }

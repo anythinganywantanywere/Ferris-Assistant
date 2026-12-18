@@ -11,7 +11,7 @@ warns_limit_usage = Pemakaian: /setwarnlimit &lt;angka&gt;
 warns_limit_set = Batas warn diset {$a0}.
 warns_mode_usage = Pemakaian: /setwarnmode mute|ban|kick
 warns_mode_set = Mode warn diset {$a0}.
-flood_usage = Pemakaian: /setflood &lt;angka&gt; (0 mematikan)
+flood_usage = Pemakaian: /setflood &lt;angka&gt; (0 mematikan) atau /setflood media &lt;angka&gt;
 flood_set = Batas antiflood diset {$a0} pesan per 5 detik.
 flood_off = Antiflood dimatikan.
 flood_current = Batas antiflood: {$a0} pesan per 5 detik.
@@ -28,3 +28,5 @@ unbanall_ok = {$a0} user di-unban.
 antiraid_none = Belum ada setelan antiraid.
 antiraid_set = {$a0} diset {$a1}.
 antiraid_usage = Pemakaian: /raidtime &lt;1-86400&gt;
+flood_media_set = Batas antiflood media diset {$a0} pesan per 5 detik (0 = sama dengan teks).
+flood_current_media = Batas antiflood: {$a0} pesan / 5 detik — media: {$a1} / 5 detik.

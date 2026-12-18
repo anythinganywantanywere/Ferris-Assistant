@@ -734,6 +734,13 @@ pub async fn on_leave(bot: Bot, msg: Message, state: BotState) -> HandlerResult 
     let chat_id = msg.chat.id.0;
     if let Some(left) = msg.left_chat_member() {
         let _ = repo::chat_members::remove(&state.pool, chat_id, left.id.0 as i64).await;
+        util::log_join_leave(
+            &bot,
+            &state,
+            chat_id,
+            format!("[leave] {} ({})", util::esc(&left.first_name), left.id.0),
+        )
+        .await;
     }
     if let Ok((true, _)) = repo::ferris::cleaner_get(&state.pool, chat_id).await {
         let _ = bot.delete_message(msg.chat.id, msg.id).await;

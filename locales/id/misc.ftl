@@ -136,3 +136,4 @@ backup_status = backup mingguan: {$a0}
 backup_sent = Backup terkirim.
 backup_usage = Pemakaian: /backup [on|off|now]
 digest_peak = jam tersibuk: {$a0}
+disable_unknown = Perintah tidak dikenal: /{$a0}

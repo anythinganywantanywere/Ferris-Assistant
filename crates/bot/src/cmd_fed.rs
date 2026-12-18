@@ -120,6 +120,8 @@ pub async fn fban(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerRes
         {
             banned += 1;
         }
+        // The per-message fed-ban cache must not keep a stale "not banned".
+        util::invalidate_fed_ban(&state, cid, uid).await;
     }
     let banned_s = banned.to_string();
     fed_log(
@@ -158,6 +160,9 @@ pub async fn unfban(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerR
         util::send_t(&bot, &state, &msg, "reply_or_id", &[]).await?;
         return Ok(());
     };
+    for cid in repo::federations::chats(&state.pool, &fed_id).await? {
+        util::invalidate_fed_ban(&state, cid, uid).await;
+    }
     if repo::federations::unban(&state.pool, &fed_id, uid).await? {
         let by = msg.from.as_ref().map(|u| u.id.0 as i64).unwrap_or(0);
         fed_log(

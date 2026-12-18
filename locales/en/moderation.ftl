@@ -11,7 +11,7 @@ warns_limit_usage = Usage: /setwarnlimit &lt;number&gt;
 warns_limit_set = Warn limit set to {$a0}.
 warns_mode_usage = Usage: /setwarnmode mute|ban|kick
 warns_mode_set = Warn mode set to {$a0}.
-flood_usage = Usage: /setflood &lt;number&gt; (0 disables)
+flood_usage = Usage: /setflood &lt;number&gt; (0 disables) or /setflood media &lt;number&gt;
 flood_set = Antiflood limit set to {$a0} messages per 5 seconds.
 flood_off = Antiflood is disabled.
 flood_current = Antiflood limit: {$a0} messages per 5 seconds.
@@ -28,3 +28,5 @@ unbanall_ok = Unbanned {$a0} users.
 antiraid_none = No antiraid settings.
 antiraid_set = {$a0} set to {$a1}.
 antiraid_usage = Usage: /raidtime &lt;1-86400&gt;
+flood_media_set = Media antiflood limit set to {$a0} messages per 5 seconds (0 = same as text).
+flood_current_media = Antiflood limit: {$a0} messages / 5s — media: {$a1} / 5s.

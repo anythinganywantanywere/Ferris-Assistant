@@ -113,6 +113,10 @@ pub async fn disable(bot: Bot, msg: Message, state: BotState, me: Me) -> Handler
         util::send_t(&bot, &state, &msg, "disable_usage", &[]).await?;
         return Ok(());
     }
+    if crate::help_catalog::find(&cmd).is_none() {
+        util::send_t(&bot, &state, &msg, "disable_unknown", &[&util::esc(&cmd)]).await?;
+        return Ok(());
+    }
     repo::disable::set(&state.pool, msg.chat.id.0, &cmd, true).await?;
     util::send_t(&bot, &state, &msg, "disabled_ok", &[&cmd]).await?;
     Ok(())
@@ -128,6 +132,10 @@ pub async fn enable(bot: Bot, msg: Message, state: BotState, me: Me) -> HandlerR
         .to_lowercase();
     if cmd.is_empty() {
         util::send_t(&bot, &state, &msg, "disable_usage", &[]).await?;
+        return Ok(());
+    }
+    if crate::help_catalog::find(&cmd).is_none() {
+        util::send_t(&bot, &state, &msg, "disable_unknown", &[&util::esc(&cmd)]).await?;
         return Ok(());
     }
     repo::disable::set(&state.pool, msg.chat.id.0, &cmd, false).await?;
@@ -193,11 +201,14 @@ pub async fn report(bot: Bot, msg: Message, state: BotState) -> HandlerResult {
             InlineKeyboardButton::callback("Kick", format!("rep:kick:{id}")),
             InlineKeyboardButton::callback("Dismiss", format!("rep:dismiss:{id}")),
         ]]);
-        let _ = bot
+        if let Ok(card) = bot
             .send_message(ChatId(channel), text)
             .parse_mode(ParseMode::Html)
             .reply_markup(kb)
-            .await;
+            .await
+        {
+            let _ = repo::reports::set_admin_card(&state.pool, id, channel, card.id.0 as i64).await;
+        }
     }
     Ok(())
 }
@@ -260,7 +271,7 @@ pub async fn on_report_callback(bot: Bot, q: CallbackQuery, state: BotState) -> 
         "dismiss" => ("dismissed", "Dismissed"),
         _ => return Ok(()),
     };
-    repo::reports::set_status(&state.pool, id, done).await?;
+    repo::reports::set_status(&state.pool, id, done, clicker).await?;
     let _ = bot.answer_callback_query(q.id.clone()).text(label).await;
     if let Some(m) = q.message {
         let _ = bot

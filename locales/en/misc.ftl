@@ -136,3 +136,4 @@ backup_status = weekly backup: {$a0}
 backup_sent = Backup sent.
 backup_usage = Usage: /backup [on|off|now]
 digest_peak = busiest hour: {$a0}
+disable_unknown = Unknown command: /{$a0}
